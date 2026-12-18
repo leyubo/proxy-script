@@ -261,6 +261,7 @@ def build_clash_proxy(n):
             "    reality-opts:",
             f"      public-key: {q(n['pbk'])}",
             f"      short-id: {q(n['sid'])}",
+            "      support-x25519mlkem768: true",
         ]
     elif t == "vless-grpc":
         lines += [
@@ -276,6 +277,7 @@ def build_clash_proxy(n):
             "    reality-opts:",
             f"      public-key: {q(n['pbk'])}",
             f"      short-id: {q(n['sid'])}",
+            "      support-x25519mlkem768: true",
             "    grpc-opts:",
             f"      grpc-service-name: {q(n['service_name'])}",
         ]
@@ -935,7 +937,7 @@ add_xray_reality_vision() {
       settings: { clients: [{ id: $u, flow: "xtls-rprx-vision" }], decryption: "none" },
       streamSettings: {
         network: "tcp", security: "reality",
-        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid] }
+        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid], minClientVer: "1.8.0" }
       },
       sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
     }')"
@@ -981,7 +983,7 @@ add_xray_reality_grpc() {
       streamSettings: {
         network: "grpc", security: "reality",
         grpcSettings: { serviceName: $sn },
-        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid] }
+        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid], minClientVer: "1.8.0" }
       },
       sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
     }')"
