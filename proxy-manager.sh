@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Proxy Manager v2.7.2 - sing-box & Xray 双内核管理脚本
+# Proxy Manager v2.7.3 - sing-box & Xray 双内核管理脚本
 # 新增: 订阅 HTTPS | 多用户支持 | 智能分流 | 端口检测 | 节点删除
 # 适用系统: Debian 11/12, Ubuntu 20.04/22.04/24.04 (amd64 / arm64)
 # ==============================================================================
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.7.2"
+SCRIPT_VERSION="2.7.3"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -1398,6 +1398,22 @@ EOF
     systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务升级重启失败，请进入订阅管理重新配置并检查证书"
 }
 
+# 订阅链接子菜单：生成/刷新会重新配置并重建链接；查看只显示已保存链接，不重新生成。
+subscription_menu() {
+    echo -e "\n${BLUE}--- 订阅链接 (HTTPS) ---${NC}"
+    echo "  1. 生成/刷新订阅链接（重新配置端口/UUID/域名并重建）"
+    echo "  2. 查看现有订阅链接（直接显示已保存链接，不重新生成）"
+    echo "  0. 返回"
+    local sub_choice=""
+    read -rp "请选择 [0-2]: " sub_choice
+    case "$sub_choice" in
+        1) setup_sub_service ;;
+        2) view_subscription_links ;;
+        0|"") return 0 ;;
+        *) warn "请输入 0-2"; return 1 ;;
+    esac
+}
+
 pause_back() {
     echo ""
     read -rp "按回车键返回主菜单..." _dummy || true
@@ -1445,14 +1461,12 @@ main_menu() {
         echo -e " 10. 删除节点 / 用户（同步撤销用户凭据）"
         echo -e " 11. 立即更新 Xray / sing-box 内核 & 脚本"
         echo -e " 12. 开启 BBR / 开启每日自动更新"
-        echo -e " 13. 查看服务状态与节点链接"
-        echo -e " 14. 卸载脚本 / 代理服务"
-        echo -e " 15. 仅更新管理脚本（保留节点和配置）"
-        echo -e " 16. 仅查看现有订阅链接（不重新输入配置）"
+        echo -e " 13. 卸载脚本 / 代理服务"
+        echo -e " 14. 仅更新管理脚本（保留节点和配置）"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local choice=""
-        read -rp "请选择操作 [0-15]: " choice || exit 0
+        read -rp "请选择操作 [0-14]: " choice || exit 0
         case "$choice" in
             1) deploy_all_protocols; pause_back ;;
             2) add_xray_reality_vision && print_all_sub_links; pause_back ;;
@@ -1460,23 +1474,16 @@ main_menu() {
             4) add_sb_hy2 && print_all_sub_links; pause_back ;;
             5) add_sb_tuic && print_all_sub_links; pause_back ;;
             6) add_sb_ss2022 && print_all_sub_links; pause_back ;;
-            7) setup_sub_service; pause_back ;;
+            7) subscription_menu; pause_back ;;
             8) add_domain_routing; pause_back ;;
             9) add_extra_user; pause_back ;;
             10) delete_node; pause_back ;;
             11) install_or_update_xray || true; install_or_update_singbox || true; self_update || true; pause_back ;;
             12) enable_bbr; setup_auto_update_cron; pause_back ;;
-            13)
-                systemctl status proxy-xray proxy-singbox proxy-sub --no-pager -l 2>/dev/null || true
-                echo -e "\n--- 已建节点 / 用户 ---"
-                [[ -s "$NODES_JSON" ]] && jq -r 'to_entries[] | "[\(.value.name)] \(.value.uri)"' "$NODES_JSON" || echo "暂无"
-                pause_back
-                ;;
-            14) uninstall_proxy_manager ;;
-            15) self_update; pause_back ;;
-            16) view_subscription_links; pause_back ;;
+            13) uninstall_proxy_manager ;;
+            14) self_update; pause_back ;;
             0) exit 0 ;;
-            *) warn "请输入 0-16"; sleep 1 ;;
+            *) warn "请输入 0-14"; sleep 1 ;;
         esac
     done
 }
