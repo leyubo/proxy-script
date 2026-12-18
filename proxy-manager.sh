@@ -791,7 +791,7 @@ print_all_sub_links() {
 # 只查看现有订阅：不重新询问端口、管理员 UUID、域名或邮箱，也不修改订阅配置。
 view_subscription_links() {
     if [[ ! -s "$SUB_META" ]]; then
-        warn "尚未配置订阅服务。请先选择“生成/配置订阅服务”完成首次设置。"
+        warn "尚未配置订阅服务。请先用菜单 1 一键部署生成订阅。"
         return 1
     fi
     # 节点为空也照常显示已保存的订阅链接，只提醒内容可能为空。
@@ -803,7 +803,7 @@ view_subscription_links() {
     # shellcheck disable=SC1090
     source "$SUB_META"
     if [[ -z "${SUB_PORT:-}" || -z "${ADMIN_SUB_UUID:-}" || -z "${SUB_TOKEN:-}" ]]; then
-        warn "订阅配置不完整，请选择“生成/配置订阅服务”修复配置。"
+        warn "订阅配置不完整，请重新用菜单 1 一键部署生成订阅。"
         return 1
     fi
 
@@ -1445,22 +1445,6 @@ EOF
     systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务升级重启失败，请进入订阅管理重新配置并检查证书"
 }
 
-# 订阅链接子菜单：生成/刷新会重新配置并重建链接；查看只显示已保存链接，不重新生成。
-subscription_menu() {
-    echo -e "\n${BLUE}--- 订阅链接 (HTTPS) ---${NC}"
-    echo "  1. 生成/刷新订阅链接（重新配置端口/UUID/域名并重建）"
-    echo "  2. 查看现有订阅链接（直接显示已保存链接，不重新生成）"
-    echo "  0. 返回"
-    local sub_choice=""
-    read -rp "请选择 [0-2]: " sub_choice
-    case "$sub_choice" in
-        1) setup_sub_service ;;
-        2) view_subscription_links ;;
-        0|"") return 0 ;;
-        *) warn "请输入 0-2"; return 1 ;;
-    esac
-}
-
 pause_back() {
     echo ""
     read -rp "按回车键返回主菜单..." _dummy || true
@@ -1502,7 +1486,7 @@ main_menu() {
         echo -e "  4. [sing-box] Hysteria2 (支持端口跳跃)"
         echo -e "  5. [sing-box] TUIC v5"
         echo -e "  6. [sing-box] Shadowsocks 2022"
-        echo -e "  7. 生成/刷新/查看 订阅链接 (HTTPS)"
+        echo -e "  7. 查看订阅链接 (HTTPS)"
         echo -e "  8. 服务端分流管理 (屏蔽域名 / WARP)"
         echo -e "  9. [可选] 添加额外用户（多人共用服务器时使用）"
         echo -e " 10. 删除节点 / 用户（同步撤销用户凭据）"
@@ -1521,7 +1505,7 @@ main_menu() {
             4) add_sb_hy2 && print_all_sub_links; pause_back ;;
             5) add_sb_tuic && print_all_sub_links; pause_back ;;
             6) add_sb_ss2022 && print_all_sub_links; pause_back ;;
-            7) subscription_menu; pause_back ;;
+            7) view_subscription_links; pause_back ;;
             8) add_domain_routing; pause_back ;;
             9) add_extra_user; pause_back ;;
             10) delete_node; pause_back ;;
