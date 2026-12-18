@@ -271,7 +271,7 @@ def build_clash_proxy(n):
             f"    uuid: {q(n['uuid'])}",
             "    network: grpc",
             "    tls: true",
-            "    udp: true",
+            "    udp: false",
             f"    servername: {q(n['sni'])}",
             "    client-fingerprint: chrome",
             "    reality-opts:",
