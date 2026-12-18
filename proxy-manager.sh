@@ -161,6 +161,33 @@ check_port_available() {
     return 0
 }
 
+# 生成一个未被占用的随机端口（10000-60000）
+random_free_port() {
+    local p tries=0
+    while (( tries < 50 )); do
+        p="$(shuf -i 10000-60000 -n 1)"
+        if check_port_available "$p"; then
+            printf '%s' "$p"
+            return 0
+        fi
+        tries=$((tries + 1))
+    done
+    printf '%s' "$p"
+}
+
+# 交互选端口：回车随机，输入数字用指定端口。结果写入全局变量 PICKED_PORT。
+pick_port() {
+    local def="$1" input=""
+    read -rp "监听端口 [回车随机，或输入指定端口]: " input
+    input="$(printf '%s' "$input" | tr -d '[:space:]')"
+    if [[ -z "$input" || "$input" == "r" || "$input" == "R" ]]; then
+        PICKED_PORT="$(random_free_port)"
+        info "已随机分配端口: ${PICKED_PORT}"
+    else
+        PICKED_PORT="$input"
+    fi
+}
+
 get_latest_tag() {
     local repo="$1"
     local tag=""
@@ -886,9 +913,9 @@ add_xray_reality_vision() {
     init_xray_conf
     local port sni uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port=443; sni="www.microsoft.com"
+        port="${2:-443}"; sni="www.microsoft.com"
     else
-        read -rp "监听端口 [默认 443]: " port; port="${port:-443}"
+        pick_port 443; port="$PICKED_PORT"
         read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
     fi
     valid_port "$port" || { warn "端口无效"; return 1; }
@@ -930,9 +957,9 @@ add_xray_reality_grpc() {
     init_xray_conf
     local port sni sname uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port=8443; sni="www.apple.com"
+        port="${2:-8443}"; sni="www.apple.com"
     else
-        read -rp "监听端口 [默认 8443]: " port; port="${port:-8443}"
+        pick_port 8443; port="$PICKED_PORT"
         read -rp "SNI 伪装域名 [默认 www.apple.com]: " sni; sni="${sni:-www.apple.com}"
     fi
     valid_port "$port" || { warn "端口无效"; return 1; }
@@ -977,9 +1004,9 @@ add_sb_hy2() {
     ensure_self_signed_cert
     local port hop_range="" password ip uri_ip uri listen_ip mport_param="" ports_clash="" hop_fmt="" node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port=20443; hop_range="${2:-}"
+        port="${2:-20443}"; hop_range="${3:-}"
     else
-        read -rp "实际监听端口 (UDP) [默认 20443]: " port; port="${port:-20443}"
+        pick_port 20443; port="$PICKED_PORT"
         read -rp "端口跳跃范围 (如 25000:45000，直接回车跳过): " hop_range
     fi
     valid_port "$port" || { warn "端口无效"; return 1; }
@@ -1026,8 +1053,8 @@ add_sb_tuic() {
     init_sb_conf
     ensure_self_signed_cert
     local port uuid password ip uri_ip uri listen_ip node_json meta_json
-    if [[ "${1:-}" == "auto" ]]; then port=20883
-    else read -rp "TUIC 监听端口 (UDP) [默认 20883]: " port; port="${port:-20883}"; fi
+    if [[ "${1:-}" == "auto" ]]; then port="${2:-20883}"
+    else pick_port 20883; port="$PICKED_PORT"; fi
     valid_port "$port" || { warn "端口无效"; return 1; }
     check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
 
@@ -1059,8 +1086,8 @@ add_sb_ss2022() {
     if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
     init_sb_conf
     local port password ip uri_ip listen_ip userinfo uri node_json meta_json
-    if [[ "${1:-}" == "auto" ]]; then port=21443
-    else read -rp "SS2022 监听端口 [默认 21443]: " port; port="${port:-21443}"; fi
+    if [[ "${1:-}" == "auto" ]]; then port="${2:-21443}"
+    else pick_port 21443; port="$PICKED_PORT"; fi
     valid_port "$port" || { warn "端口无效"; return 1; }
     check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
 
@@ -1255,15 +1282,35 @@ delete_node() {
 }
 
 deploy_all_protocols() {
-    local hop_range=""
+    local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_hy2=20443 p_tuic=20883 p_ss=21443
+    echo -e "\n${BLUE}--- 协议端口设置 ---${NC}"
+    echo "  1. 使用默认端口 (443/8443/20443/20883/21443)"
+    echo "  2. 全部随机端口"
+    echo "  3. 逐个输入端口（回车随机，或输入指定端口）"
+    read -rp "请选择 [1-3，默认 1]: " port_mode
+    case "$port_mode" in
+        2)
+            p_vision="$(random_free_port)"; p_grpc="$(random_free_port)"
+            p_hy2="$(random_free_port)"; p_tuic="$(random_free_port)"; p_ss="$(random_free_port)"
+            info "随机端口: Vision=${p_vision} gRPC=${p_grpc} Hy2=${p_hy2} TUIC=${p_tuic} SS2022=${p_ss}"
+            ;;
+        3)
+            echo "VLESS Vision:"; pick_port 443; p_vision="$PICKED_PORT"
+            echo "VLESS gRPC:"; pick_port 8443; p_grpc="$PICKED_PORT"
+            echo "Hysteria2:"; pick_port 20443; p_hy2="$PICKED_PORT"
+            echo "TUIC v5:"; pick_port 20883; p_tuic="$PICKED_PORT"
+            echo "Shadowsocks 2022:"; pick_port 21443; p_ss="$PICKED_PORT"
+            ;;
+        *) ;;
+    esac
     read -rp "是否为 Hysteria2 开启端口跳跃? 如 25000:45000 (直接回车跳过): " hop_range
     info "开始一键部署全部 5 大主流协议..."
     install_or_update_xray || warn "Xray 安装失败，将跳过"
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
 
     export SKIP_UPDATE=1
-    [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto || true; add_xray_reality_grpc auto || true; }
-    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$hop_range" || true; add_sb_tuic auto || true; add_sb_ss2022 auto || true; }
+    [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto "$p_vision" || true; add_xray_reality_grpc auto "$p_grpc" || true; }
+    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_ss2022 auto "$p_ss" || true; }
     unset SKIP_UPDATE
 
     enable_bbr
