@@ -11,7 +11,7 @@ set -uo pipefail
 # --- 基础配置 (如需脚本自动更新，将 SCRIPT_URL 改成你自己的 GitHub Raw 链接) ---
 SCRIPT_VERSION="2.2.0"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
-SCRIPT_URL="https://raw.githubusercontent.com/YOUR_USERNAME/YOUR_REPO/main/proxy-manager.sh"
+SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/refs/heads/main/proxy-manager.sh"
 
 WORK_DIR="/etc/proxy-mgr"
 NODES_JSON="${WORK_DIR}/nodes.json"
