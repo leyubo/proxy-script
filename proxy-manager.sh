@@ -767,9 +767,9 @@ view_subscription_links() {
         warn "尚未配置订阅服务。请先选择“生成/配置订阅服务”完成首次设置。"
         return 1
     fi
+    # 节点为空也照常显示已保存的订阅链接，只提醒内容可能为空。
     if [[ ! -s "$NODES_JSON" ]] || ! jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1; then
-        warn "当前没有可供订阅的节点，请先添加节点。"
-        return 1
+        warn "当前节点列表为空，订阅内容可能为空；以下为已保存的订阅地址。"
     fi
 
     # 订阅元数据仅来自本机配置文件，不向用户重复询问。
