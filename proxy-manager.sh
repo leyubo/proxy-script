@@ -1,142 +1,3 @@
-
-正在加载更早的消息…
-好像你没有在订阅连接中增加这个UUID这个功能，还有增加 删除节点 / 用户（同步撤销用户凭据），每个协议你的编号，不然输入那些英文字母太麻烦了
-你提的这几个地方确实应该改。我检查了当前 v2.5.1 脚本，发现有三处需要完善：
-
-1. UUID 与订阅链接
-目前脚本已经为 VLESS、TUIC 等协议生成 UUID，但 UUID 是写在订阅文件里的节点认证信息，订阅链接本身使用的是统一的 SUB_TOKEN。
-
-我建议改成：
-
-每个用户自动生成独立的订阅访问 UUID（独立于节点认证 UUID）。
-
-每个人的订阅链接都不同。
-
-删除用户时，同时撤销节点认证凭据、订阅访问 UUID 和对应订阅文件。
-
-其他用户的订阅不受影响。
-
-这样比直接把节点认证 UUID 暴露在订阅 URL 中更合理。
-
-2. 添加用户改成数字选择
-目前添加用户时，需要输入 vless-reality-vision 这样的英文 tag，确实不方便。
-
-建议改为：
-
-请选择要添加用户的协议：
-
-1. VLESS Reality Vision
-2. VLESS gRPC Reality
-3. Hysteria2
-4. TUIC v5
-0. 返回
-选择数字后，再输入用户名称即可。
-
-3. 删除节点 / 用户改成数字选择
-不再要求输入英文 tag，改为自动列出所有节点和用户：
-
-========== 节点 / 用户管理 ==========
-
-1. VLESS Reality Vision（主节点）
-2. VLESS Reality Vision（张三）
-3. VLESS Reality Vision（李四）
-4. Hysteria2（主节点）
-5. TUIC v5（主节点）
-
-0. 返回
-选择编号后，显示删除确认。
-
-删除主节点时，连同关联用户一起删除；删除单个用户时，只撤销该用户的 UUID/password，不影响其他人。
-
-我只需要确认一个地方：
-
-你说的“订阅连接中增加 UUID”，是不是指每个人拥有一个独立的订阅 UUID，形成不同的订阅链接，而不是把 VLESS 节点认证 UUID 直接放进订阅网址？
-
-我建议采用前一种方式。
-
-增加UUID可以随机生成或者自己输入
-可以，我已经把这个功能加入脚本了，同时把你之前提到的数字编号管理也一起完善了。
-
-v2.6.0 已完成语法及辅助程序检查
-1. 添加用户时，订阅 UUID 可以自己选择
-新增用户时会出现：
-
-订阅 UUID 设置：
-
-1. 随机生成 UUID（推荐）
-2. 自己输入 UUID
-
-请选择 [1-2，默认 1]:
-选择 1：自动生成标准 UUID。
-
-选择 2：输入自己设置的 UUID。
-
-自动检查 UUID 格式和重复情况。
-
-这里的订阅 UUID 与 VLESS、TUIC 等协议的节点认证 UUID 是两回事，节点认证凭据仍由脚本自动生成。
-
-2. 每个人拥有独立订阅链接
-例如：
-
-张三：
-https://你的域名:端口/公共Token/user/张三的UUID/clash.yaml
-
-李四：
-https://你的域名:端口/公共Token/user/李四的UUID/clash.yaml
-所有人共用你的域名和证书，但每个人的完整订阅链接不同。
-
-删除用户后，会删除其个人订阅文件，并撤销对应节点认证凭据。
-
-3. 协议改成数字选择
-编号
-
-协议
-
-1
-
-VLESS Reality Vision
-
-2
-
-VLESS gRPC Reality
-
-3
-
-Hysteria2
-
-4
-
-TUIC v5
-
-5
-
-Shadowsocks 2022（暂不支持追加用户）
-
-不再需要手动输入英文协议名称。
-
-4. 删除节点 / 用户也改成数字选择
-自动列出所有节点和用户，选择编号，再输入 y 确认。
-
-删除主节点时，同时删除关联用户；删除单个用户时，只撤销该用户的凭据，不影响其他人。
-
-下载 v2.6.0
-proxy-manager-v2.6.0.sh
-
-约 60 KB · Bash 脚本
-
-可用
-下载 v2.6.0 完整脚本
-
-注意： 目前完成了 Bash 语法检查、Python 辅助程序语法检查和订阅文件生成测试，尚未在真实 VPS 上完成全协议部署及客户端连接测试。
-
-建议先不要覆盖正在运行的旧脚本，先备份 /etc/proxy-mgr，再替换 GitHub 仓库里的 proxy-manager.sh。
-
-
-proxy-manager-v2.6.0.sh
-
-
-
-
 #!/usr/bin/env bash
 # ==============================================================================
 # Proxy Manager v2.5 - sing-box & Xray 双内核全功能管理脚本 (生产增强版)
@@ -176,3 +37,1331 @@ log() {
     echo -e "[$(date '+%F %T')] $*" >> "$LOG_FILE" 2>/dev/null || true
 }
 info() { echo -e "${BLUE}[INFO]${NC} $*"; log "INFO: $*"; }
+ok()   { echo -e "${GREEN}[OK]${NC} $*"; log "OK: $*"; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $*"; log "WARN: $*"; }
+err()  { echo -e "${RED}[ERROR]${NC} $*"; log "ERROR: $*"; exit 1; }
+
+check_root() {
+    if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+        err "请先切换到 root 权限后再运行 (输入 sudo -i 回车)"
+    fi
+}
+
+check_os() {
+    if ! command -v apt-get >/dev/null 2>&1; then
+        err "当前系统不支持 apt-get，请使用 Debian 11/12 或 Ubuntu 20.04/22.04/24.04"
+    fi
+}
+
+detect_arch() {
+    local raw_arch
+    raw_arch="$(uname -m)"
+    case "$raw_arch" in
+        x86_64|amd64) ARCH_SB="amd64"; ARCH_XRAY="64" ;;
+        aarch64|arm64) ARCH_SB="arm64"; ARCH_XRAY="arm64-v8a" ;;
+        *) err "不支持的 CPU 架构: ${raw_arch}" ;;
+    esac
+}
+
+install_self_copy() {
+    local current_file=""
+    current_file="$(readlink -f "$0" 2>/dev/null || true)"
+    if [[ -n "$current_file" && -f "$current_file" && "$current_file" != "$SCRIPT_PATH" ]]; then
+        install -m 755 "$current_file" "$SCRIPT_PATH" 2>/dev/null || true
+    fi
+    setup_short_command
+}
+
+# 创建快捷入口：登录 VPS 后输入 aa 即可打开管理菜单。
+setup_short_command() {
+    local aa_path="/usr/local/bin/aa"
+    if [[ -e "$aa_path" || -L "$aa_path" ]]; then
+        local existing_target=""
+        existing_target="$(readlink -f "$aa_path" 2>/dev/null || true)"
+        if [[ "$existing_target" != "$SCRIPT_PATH" ]]; then
+            warn "检测到 ${aa_path} 已被其他程序占用，为避免覆盖，未修改 aa 命令。"
+            return 0
+        fi
+    fi
+    ln -sfn "$SCRIPT_PATH" "$aa_path"
+    chmod 755 "$SCRIPT_PATH" 2>/dev/null || true
+    ok "快捷命令已设置：aa"
+}
+
+install_deps() {
+    mkdir -p "$WORK_DIR" "$SUB_DIR" "$CERT_DIR" "$XRAY_ASSET_DIR"
+    touch "$LOG_FILE"
+    if [[ ! -s "$NODES_JSON" ]]; then
+        echo '{}' > "$NODES_JSON"
+    fi
+
+    local need_install=0
+    local cmd
+    for cmd in jq curl unzip tar openssl python3 iptables netfilter-persistent crontab ss; do
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            need_install=1
+            break
+        fi
+    done
+
+    if [[ "$need_install" -eq 1 ]]; then
+        info "首次运行正在安装基础工具，请耐心等待..."
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -y >>"$LOG_FILE" 2>&1 || true
+        if ! apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+            curl jq unzip tar openssl cron python3 iptables iptables-persistent netfilter-persistent iproute2 >>"$LOG_FILE" 2>&1; then
+            err "依赖安装失败，请运行 tail -n 30 ${LOG_FILE} 查看原因"
+        fi
+        ok "基础工具安装完成"
+    fi
+
+    write_helper_scripts
+}
+
+get_public_ip() {
+    local ip=""
+    ip="$(curl -4 -fsSL --max-time 5 https://api.ipify.org 2>/dev/null || true)"
+    [[ -z "$ip" ]] && ip="$(curl -4 -fsSL --max-time 5 https://ifconfig.me 2>/dev/null || true)"
+    [[ -z "$ip" ]] && ip="$(curl -fsSL --max-time 5 https://api64.ipify.org 2>/dev/null || true)"
+    ip="$(printf '%s' "$ip" | tr -d '[:space:]')"
+    [[ -z "$ip" ]] && ip="$(hostname -I 2>/dev/null | awk '{print $1}' | tr -d '[:space:]' || true)"
+    [[ -z "$ip" ]] && ip="VPS_IP"
+    printf '%s' "$ip"
+}
+
+format_uri_host() {
+    local host="$1"
+    if [[ "$host" == *:* ]]; then
+        printf '[%s]' "$host"
+    else
+        printf '%s' "$host"
+    fi
+}
+
+get_listen_addr() {
+    if [[ -f /proc/net/if_inet6 ]]; then
+        printf '::'
+    else
+        printf '0.0.0.0'
+    fi
+}
+
+valid_port() {
+    local p="$1"
+    [[ "$p" =~ ^[0-9]+$ ]] && (( p >= 1 && p <= 65535 ))
+}
+
+check_port_available() {
+    local port="$1"
+    if command -v ss >/dev/null 2>&1; then
+        if ss -tuln | grep -qE ":${port}\s"; then
+            return 1
+        fi
+    fi
+    return 0
+}
+
+get_latest_tag() {
+    local repo="$1"
+    local tag=""
+    tag="$(curl -fsSL --max-time 15 --retry 2 "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null | jq -r '.tag_name // empty' 2>/dev/null || true)"
+    if [[ -z "$tag" ]]; then
+        local eff_url=""
+        eff_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' --max-time 15 "https://github.com/${repo}/releases/latest" 2>/dev/null || true)"
+        [[ "$eff_url" == */releases/tag/* ]] && tag="${eff_url##*/releases/tag/}"
+    fi
+    printf '%s' "$(printf '%s' "$tag" | tr -d '[:space:]')"
+}
+
+open_firewall_port() {
+    local port="$1"
+    local proto="$2"
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        ufw allow "${port}/${proto}" >/dev/null 2>&1 || true
+    fi
+}
+
+ensure_self_signed_cert() {
+    local cert_ip
+    cert_ip="$(get_public_ip)"
+    if [[ ! -s "${CERT_DIR}/self.crt" || ! -s "${CERT_DIR}/self.key" ]] || ! openssl x509 -in "${CERT_DIR}/self.crt" -noout -ext subjectAltName 2>/dev/null | grep -Fq "IP:${cert_ip}"; then
+        info "正在生成自签名 TLS 证书..."
+        openssl ecparam -name prime256v1 -genkey -noout -out "${CERT_DIR}/self.key" >>"$LOG_FILE" 2>&1 || err "私钥生成失败"
+        openssl req -x509 -new -nodes -key "${CERT_DIR}/self.key" -out "${CERT_DIR}/self.crt" \
+            -subj "/CN=${cert_ip}" -addext "subjectAltName=IP:${cert_ip}" -days 3650 >>"$LOG_FILE" 2>&1 || err "证书生成失败"
+    fi
+}
+
+# --- 写入订阅生成器与 HTTPS 订阅服务 ---
+write_helper_scripts() {
+    cat > "$GEN_SUB_PY" <<'PYEOF'
+import base64
+import json
+import os
+import sys
+
+nodes_file = sys.argv[1]
+out_dir = sys.argv[2]
+
+if not os.path.exists(nodes_file) or os.path.getsize(nodes_file) == 0:
+    sys.exit(0)
+
+with open(nodes_file, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+nodes = list(data.values())
+single_dir = os.path.join(out_dir, "single")
+os.makedirs(single_dir, exist_ok=True)
+
+def q(val):
+    return json.dumps(str(val), ensure_ascii=False)
+
+def build_clash_proxy(n):
+    t = n["type"]
+    lines = [f"  - name: {q(n['name'])}"]
+    if t == "vless-vision":
+        lines += [
+            "    type: vless",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    uuid: {q(n['uuid'])}",
+            "    network: tcp",
+            "    tls: true",
+            "    udp: true",
+            "    flow: xtls-rprx-vision",
+            f"    servername: {q(n['sni'])}",
+            "    client-fingerprint: chrome",
+            "    reality-opts:",
+            f"      public-key: {q(n['pbk'])}",
+            f"      short-id: {q(n['sid'])}",
+        ]
+    elif t == "vless-grpc":
+        lines += [
+            "    type: vless",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    uuid: {q(n['uuid'])}",
+            "    network: grpc",
+            "    tls: true",
+            "    udp: true",
+            f"    servername: {q(n['sni'])}",
+            "    client-fingerprint: chrome",
+            "    reality-opts:",
+            f"      public-key: {q(n['pbk'])}",
+            f"      short-id: {q(n['sid'])}",
+            "    grpc-opts:",
+            f"      grpc-service-name: {q(n['service_name'])}",
+        ]
+    elif t == "hysteria2":
+        lines += [
+            "    type: hysteria2",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+        ]
+        if n.get("ports"):
+            lines.append(f"    ports: {q(n['ports'])}")
+        lines += [
+            f"    password: {q(n['password'])}",
+            f"    sni: {q(n['sni'])}",
+            "    skip-cert-verify: true",
+        ]
+    elif t == "tuic":
+        lines += [
+            "    type: tuic",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    uuid: {q(n['uuid'])}",
+            f"    password: {q(n['password'])}",
+            "    alpn:",
+            "      - h3",
+            "    reduce-rtt: true",
+            "    udp-relay-mode: native",
+            "    congestion-controller: bbr",
+            f"    sni: {q(n['sni'])}",
+            "    skip-cert-verify: true",
+        ]
+    elif t == "ss2022":
+        lines += [
+            "    type: ss",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    cipher: {q(n['cipher'])}",
+            f"    password: {q(n['password'])}",
+            "    udp: true",
+        ]
+    return "\n".join(lines)
+
+def build_clash_yaml(node_list):
+    names = [n["name"] for n in node_list]
+    if not names:
+        return "proxies: []\n"
+    proxy_blocks = "\n".join(build_clash_proxy(n) for n in node_list)
+    name_lines = "\n".join(f"      - {q(nm)}" for nm in names)
+    return f"""# Proxy Manager v2.6 自动生成
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: true
+find-process-mode: strict
+unified-delay: true
+tcp-concurrent: true
+global-client-fingerprint: chrome
+
+dns:
+  enable: true
+  ipv6: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  fallback:
+    - https://1.1.1.1/dns-query
+    - https://8.8.8.8/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+
+proxies:
+{proxy_blocks}
+
+proxy-groups:
+  - name: "节点选择"
+    type: select
+    proxies:
+      - "自动选择"
+      - "故障转移"
+{name_lines}
+      - DIRECT
+
+  - name: "自动选择"
+    type: url-test
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: true
+    proxies:
+{name_lines}
+
+  - name: "故障转移"
+    type: fallback
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    proxies:
+{name_lines}
+
+  - name: "广告拦截"
+    type: select
+    proxies:
+      - REJECT
+      - DIRECT
+      - "节点选择"
+
+rules:
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
+  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - GEOSITE,private,DIRECT
+  - GEOSITE,category-ads-all,广告拦截
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+  - GEOSITE,google,节点选择
+  - GEOSITE,youtube,节点选择
+  - GEOSITE,telegram,节点选择
+  - GEOSITE,twitter,节点选择
+  - GEOSITE,openai,节点选择
+  - GEOSITE,netflix,节点选择
+  - GEOSITE,github,节点选择
+  - MATCH,节点选择
+"""
+
+all_uris = "\n".join(n["uri"] for n in nodes if n.get("uri"))
+all_b64 = base64.b64encode((all_uris + "\n").encode("utf-8")).decode("ascii") if all_uris else ""
+with open(os.path.join(out_dir, "v2ray.txt"), "w", encoding="utf-8") as f:
+    f.write(all_b64)
+
+with open(os.path.join(out_dir, "clash.yaml"), "w", encoding="utf-8") as f:
+    f.write(build_clash_yaml(nodes))
+
+for n in nodes:
+    tag = n["tag"]
+    single_b64 = base64.b64encode((n["uri"] + "\n").encode("utf-8")).decode("ascii")
+    with open(os.path.join(single_dir, f"{tag}.txt"), "w", encoding="utf-8") as f:
+        f.write(single_b64)
+    with open(os.path.join(single_dir, f"{tag}.yaml"), "w", encoding="utf-8") as f:
+        f.write(build_clash_yaml([n]))
+
+    # 为每个额外用户生成独立订阅目录，目录名为用户设置的订阅 UUID。
+    sub_uuid = n.get("sub_uuid")
+    if n.get("user_label") and sub_uuid:
+        user_dir = os.path.join(out_dir, "user", sub_uuid)
+        os.makedirs(user_dir, exist_ok=True)
+        with open(os.path.join(user_dir, "v2ray.txt"), "w", encoding="utf-8") as f:
+            f.write(single_b64)
+        with open(os.path.join(user_dir, "clash.yaml"), "w", encoding="utf-8") as f:
+            f.write(build_clash_yaml([n]))
+PYEOF
+
+    cat > "$SUB_SERVER_PY" <<'PYEOF'
+import os
+import sys
+import ssl
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+base_dir = os.path.realpath(sys.argv[1])
+port = int(sys.argv[2])
+token = sys.argv[3]
+cert_file = sys.argv[4]
+key_file = sys.argv[5]
+token_root = os.path.realpath(os.path.join(base_dir, token))
+allowed_prefix = f"/{token}/"
+
+class SubHandler(BaseHTTPRequestHandler):
+    def _serve(self, send_body=True):
+        path = self.path.split("?", 1)[0]
+        if not path.startswith(allowed_prefix) or ".." in path:
+            self.send_error(404, "Not Found")
+            return
+        full_path = os.path.realpath(os.path.join(base_dir, path.lstrip("/")))
+        if not full_path.startswith(token_root + os.sep) or not os.path.isfile(full_path):
+            self.send_error(404, "Not Found")
+            return
+        with open(full_path, "rb") as f:
+            content = f.read()
+        self.send_response(200)
+        if full_path.endswith(".yaml"):
+            self.send_header("Content-Type", "text/yaml; charset=utf-8")
+            self.send_header("Content-Disposition", f'inline; filename="{os.path.basename(full_path)}"')
+        else:
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("profile-update-interval", "24")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        if send_body:
+            self.wfile.write(content)
+
+    def do_GET(self):
+        self._serve(True)
+
+    def do_HEAD(self):
+        self._serve(False)
+
+    def log_message(self, format, *args):
+        return
+
+httpd = ThreadingHTTPServer(("0.0.0.0", port), SubHandler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(certfile=cert_file, keyfile=key_file)
+httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+httpd.serve_forever()
+PYEOF
+}
+
+init_xray_conf() {
+    [[ -s "$XRAY_CONF" ]] && return 0
+    cat > "$XRAY_CONF" <<EOF
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [],
+  "outbounds": [
+    { "protocol": "freedom", "tag": "direct" },
+    { "protocol": "blackhole", "tag": "block" }
+  ],
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      { "type": "field", "protocol": ["bittorrent"], "outboundTag": "block" },
+      { "type": "field", "ip": ["geoip:private"], "outboundTag": "block" }
+    ]
+  }
+}
+EOF
+}
+
+init_sb_conf() {
+    [[ -s "$SB_CONF" ]] && return 0
+    cat > "$SB_CONF" <<EOF
+{
+  "log": { "level": "warn", "timestamp": true },
+  "inbounds": [],
+  "outbounds": [
+    { "type": "direct", "tag": "direct" }
+  ],
+  "route": {
+    "rules": [
+      { "action": "sniff" },
+      { "protocol": ["bittorrent"], "action": "reject" },
+      { "ip_is_private": true, "action": "reject" }
+    ],
+    "final": "direct"
+  }
+}
+EOF
+}
+
+enable_bbr() {
+    if sysctl net.ipv4.tcp_congestion_control 2>/dev/null | grep -q "bbr"; then
+        ok "BBR 已开启"
+        return 0
+    fi
+    cat > /etc/sysctl.d/99-proxy-bbr.conf <<EOF
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.ipv4.tcp_fastopen = 3
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+EOF
+    sysctl --system >>"$LOG_FILE" 2>&1 && ok "BBR 已开启" || warn "BBR 参数写入完成，部分可能不支持"
+}
+
+install_or_update_xray() {
+    local latest_tag="" current_ver="none"
+    latest_tag="$(get_latest_tag "XTLS/Xray-core")"
+    [[ -z "$latest_tag" ]] && { warn "无法获取 Xray 最新版本"; return 1; }
+    local clean_latest="${latest_tag#v}"
+    [[ -x "$XRAY_BIN" ]] && current_ver="$("$XRAY_BIN" version 2>/dev/null | head -n1 | awk '{print $2}' || echo "unknown")"
+    if [[ "$current_ver" == "$clean_latest" && -s "${XRAY_ASSET_DIR}/geoip.dat" ]]; then
+        ok "Xray 已是最新 (${current_ver})"
+        return 0
+    fi
+    info "正在安装/更新 Xray: ${current_ver} -> ${clean_latest}"
+    local tmp_dir; tmp_dir="$(mktemp -d)"
+    local dl_url="https://github.com/XTLS/Xray-core/releases/download/${latest_tag}/Xray-linux-${ARCH_XRAY}.zip"
+    if ! curl -fsSL --max-time 120 --retry 3 -o "${tmp_dir}/xray.zip" "$dl_url"; then
+        rm -rf "$tmp_dir"; warn "Xray 下载失败"; return 1
+    fi
+    unzip -qo "${tmp_dir}/xray.zip" -d "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
+    local new_bin; new_bin="$(find "$tmp_dir" -type f -name "xray" | head -n1 || true)"
+    [[ -z "$new_bin" ]] && { rm -rf "$tmp_dir"; return 1; }
+    mkdir -p "$XRAY_ASSET_DIR"
+    [[ -f "${tmp_dir}/geoip.dat" ]] && install -m 644 "${tmp_dir}/geoip.dat" "${XRAY_ASSET_DIR}/geoip.dat"
+    [[ -f "${tmp_dir}/geosite.dat" ]] && install -m 644 "${tmp_dir}/geosite.dat" "${XRAY_ASSET_DIR}/geosite.dat"
+    [[ -x "$XRAY_BIN" ]] && cp -f "$XRAY_BIN" "${XRAY_BIN}.bak" 2>/dev/null || true
+    install -m 755 "$new_bin" "$XRAY_BIN"
+    rm -rf "$tmp_dir"
+    if [[ -f /etc/systemd/system/proxy-xray.service && -s "$XRAY_CONF" ]]; then
+        if XRAY_LOCATION_ASSET="$XRAY_ASSET_DIR" "$XRAY_BIN" run -test -config "$XRAY_CONF" >/dev/null 2>&1; then
+            systemctl restart proxy-xray
+            ok "Xray 已更新至 ${clean_latest}"
+        else
+            [[ -x "${XRAY_BIN}.bak" ]] && mv -f "${XRAY_BIN}.bak" "$XRAY_BIN" && systemctl restart proxy-xray 2>/dev/null || true
+            warn "新版不兼容，已回滚"
+            return 1
+        fi
+    else
+        ok "Xray 安装成功 (${clean_latest})"
+    fi
+    rm -f "${XRAY_BIN}.bak" 2>/dev/null || true
+}
+
+install_or_update_singbox() {
+    local latest_tag="" current_ver="none"
+    latest_tag="$(get_latest_tag "SagerNet/sing-box")"
+    [[ -z "$latest_tag" ]] && { warn "无法获取 sing-box 最新版本"; return 1; }
+    local clean_latest="${latest_tag#v}"
+    [[ -x "$SB_BIN" ]] && current_ver="$("$SB_BIN" version 2>/dev/null | head -n1 | awk '{print $3}' || echo "unknown")"
+    if [[ "$current_ver" == "$clean_latest" ]]; then
+        ok "sing-box 已是最新 (${current_ver})"
+        return 0
+    fi
+    info "正在安装/更新 sing-box: ${current_ver} -> ${clean_latest}"
+    local tmp_dir; tmp_dir="$(mktemp -d)"
+    local dl_url="https://github.com/SagerNet/sing-box/releases/download/${latest_tag}/sing-box-${clean_latest}-linux-${ARCH_SB}.tar.gz"
+    if ! curl -fsSL --max-time 120 --retry 3 -o "${tmp_dir}/sb.tar.gz" "$dl_url"; then
+        rm -rf "$tmp_dir"; warn "sing-box 下载失败"; return 1
+    fi
+    tar -xzf "${tmp_dir}/sb.tar.gz" -C "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
+    local new_bin; new_bin="$(find "$tmp_dir" -type f -name "sing-box" | head -n1 || true)"
+    [[ -z "$new_bin" ]] && { rm -rf "$tmp_dir"; return 1; }
+    [[ -x "$SB_BIN" ]] && cp -f "$SB_BIN" "${SB_BIN}.bak" 2>/dev/null || true
+    install -m 755 "$new_bin" "$SB_BIN"
+    rm -rf "$tmp_dir"
+    if [[ -f /etc/systemd/system/proxy-singbox.service && -s "$SB_CONF" ]]; then
+        if "$SB_BIN" check -c "$SB_CONF" >/dev/null 2>&1; then
+            systemctl restart proxy-singbox
+            ok "sing-box 已更新至 ${clean_latest}"
+        else
+            [[ -x "${SB_BIN}.bak" ]] && mv -f "${SB_BIN}.bak" "$SB_BIN" && systemctl restart proxy-singbox 2>/dev/null || true
+            warn "新版不兼容，已回滚"
+            return 1
+        fi
+    else
+        ok "sing-box 安装成功 (${clean_latest})"
+    fi
+    rm -f "${SB_BIN}.bak" 2>/dev/null || true
+}
+
+reload_xray_service() {
+    cat > /etc/systemd/system/proxy-xray.service <<EOF
+[Unit]
+Description=Xray Service (Proxy Manager)
+After=network.target
+[Service]
+Type=simple
+Environment=XRAY_LOCATION_ASSET=${XRAY_ASSET_DIR}
+ExecStart=${XRAY_BIN} run -config ${XRAY_CONF}
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+    if ! XRAY_LOCATION_ASSET="$XRAY_ASSET_DIR" "$XRAY_BIN" run -test -config "$XRAY_CONF" >>"$LOG_FILE" 2>&1; then
+        warn "Xray 配置校验失败"
+        return 1
+    fi
+    systemctl daemon-reload
+    systemctl enable proxy-xray >/dev/null 2>&1 || true
+    systemctl restart proxy-xray
+}
+
+reload_sb_service() {
+    cat > /etc/systemd/system/proxy-singbox.service <<EOF
+[Unit]
+Description=sing-box Service (Proxy Manager)
+After=network.target
+[Service]
+Type=simple
+ExecStart=${SB_BIN} run -c ${SB_CONF}
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target
+EOF
+    if ! "$SB_BIN" check -c "$SB_CONF" >>"$LOG_FILE" 2>&1; then
+        warn "sing-box 配置校验失败"
+        return 1
+    fi
+    systemctl daemon-reload
+    systemctl enable proxy-singbox >/dev/null 2>&1 || true
+    systemctl restart proxy-singbox
+}
+
+ensure_sub_meta() {
+    if [[ ! -s "$SUB_META" ]]; then
+        local token port
+        token="$(openssl rand -hex 32)"
+        port="$(shuf -i 30000-55000 -n 1)"
+        echo "SUB_TOKEN=${token}" > "$SUB_META"
+        echo "SUB_PORT=${port}" >> "$SUB_META"
+    fi
+}
+
+save_node_json() {
+    local tag="$1"
+    local obj="$2"
+    [[ ! -s "$NODES_JSON" ]] && echo '{}' > "$NODES_JSON"
+    if jq --arg k "$tag" --argjson v "$obj" '.[$k] = $v' "$NODES_JSON" > "${NODES_JSON}.tmp"; then
+        mv "${NODES_JSON}.tmp" "$NODES_JSON"
+        rebuild_subscription
+    else
+        rm -f "${NODES_JSON}.tmp"
+        warn "保存节点失败: ${tag}"
+    fi
+}
+
+rebuild_subscription() {
+    ensure_sub_meta
+    source "$SUB_META"
+    mkdir -p "${SUB_DIR}/${SUB_TOKEN}/single"
+    find "${SUB_DIR}/${SUB_TOKEN}/single" -maxdepth 1 -type f -delete 2>/dev/null || true
+    rm -rf "${SUB_DIR}/${SUB_TOKEN}/user"
+    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}"
+}
+
+print_all_sub_links() {
+    ensure_sub_meta
+    source "$SUB_META"
+    local ip uri_ip sub_host
+    ip="$(get_public_ip)"
+    sub_host="${SUB_DOMAIN:-$ip}"
+    uri_ip="$(format_uri_host "$sub_host")"
+
+    echo -e "\n${GREEN}========================================================${NC}"
+    echo -e "${GREEN}   HTTPS 订阅链接汇总（请保存，不要泄露 Token）${NC}"
+    echo -e "${GREEN}========================================================${NC}"
+    if [[ -n "${SUB_DOMAIN:-}" ]]; then
+        echo -e "${GREEN}提示：当前使用域名 HTTPS 受信任证书。${NC}\n"
+    else
+        echo -e "${YELLOW}提示：当前使用 IP 自签名证书，客户端可能需要启用“允许不安全证书”；建议绑定域名并申请受信任证书。${NC}\n"
+    fi
+    echo -e "${BLUE}[聚合 - Clash Verge Rev / Mihomo]${NC}"
+    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/clash.yaml${NC}\n"
+    echo -e "${BLUE}[聚合 - v2rayN / v2rayNG / Shadowrocket]${NC}"
+    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/v2ray.txt${NC}\n"
+
+    if [[ -s "$NODES_JSON" ]]; then
+        local tags
+        tags="$(jq -r 'keys[]' "$NODES_JSON" 2>/dev/null || true)"
+        if [[ -n "$tags" ]]; then
+            echo -e "${BLUE}[各用户/协议独立订阅]${NC}"
+            while IFS= read -r tag; do
+                [[ -z "$tag" ]] && continue
+                local name
+                name="$(jq -r --arg k "$tag" '.[$k].name' "$NODES_JSON")"
+                echo -e "  * ${GREEN}${name}${NC} (${tag}):"
+                echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/single/${tag}.txt${NC}"
+                echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/single/${tag}.yaml${NC}"
+                local sub_uuid user_label
+                sub_uuid="$(jq -r --arg k "$tag" '.[$k].sub_uuid // empty' "$NODES_JSON")"
+                user_label="$(jq -r --arg k "$tag" '.[$k].user_label // empty' "$NODES_JSON")"
+                if [[ -n "$sub_uuid" && -n "$user_label" ]]; then
+                    echo -e "    ${GREEN}个人 UUID 订阅（${user_label}）:${NC}"
+                    echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/user/${sub_uuid}/v2ray.txt${NC}"
+                    echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/user/${sub_uuid}/clash.yaml${NC}"
+                fi
+            done <<< "$tags"
+            echo ""
+        fi
+    fi
+    echo -e "${YELLOW}[提醒] 请放行安全组: TCP ${SUB_PORT}（订阅）以及各协议端口${NC}\n"
+}
+
+setup_sub_service() {
+    ensure_sub_meta
+    source "$SUB_META"
+    local cert_file="${CERT_DIR}/self.crt" key_file="${CERT_DIR}/self.key"
+    local sub_domain="${SUB_DOMAIN:-}" email="" py_bin
+    local domain_input=""
+    read -rp "订阅域名 [${SUB_DOMAIN:-直接回车使用 IP 自签名证书}]: " domain_input
+    sub_domain="${domain_input:-${SUB_DOMAIN:-}}"
+    sub_domain="$(printf '%s' "$sub_domain" | tr -d '[:space:]')"
+    if [[ -n "$sub_domain" ]]; then
+        if [[ ! "$sub_domain" =~ ^([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]]; then
+            warn "域名格式不正确，改用 IP 自签名证书"
+            sub_domain=""
+        else
+            read -rp "证书联系邮箱（用于 Let's Encrypt）: " email
+            if [[ ! "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
+                warn "邮箱格式不正确，改用 IP 自签名证书"
+                sub_domain=""
+            else
+                if ! command -v certbot >/dev/null 2>&1; then
+                    apt-get update -y >>"$LOG_FILE" 2>&1 || true
+                    apt-get install -y certbot >>"$LOG_FILE" 2>&1 || true
+                fi
+                open_firewall_port 80 tcp
+                if command -v certbot >/dev/null 2>&1 && certbot certonly --standalone --preferred-challenges http --non-interactive --agree-tos -m "$email" -d "$sub_domain" >>"$LOG_FILE" 2>&1; then
+                    cert_file="/etc/letsencrypt/live/${sub_domain}/fullchain.pem"
+                    key_file="/etc/letsencrypt/live/${sub_domain}/privkey.pem"
+                    sed -i '/^SUB_DOMAIN=/d' "$SUB_META"
+                    printf 'SUB_DOMAIN=%s\n' "$sub_domain" >> "$SUB_META"
+                    systemctl enable --now certbot.timer >/dev/null 2>&1 || true
+                    mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+                    printf '#!/bin/sh\nsystemctl restart proxy-sub\n' > /etc/letsencrypt/renewal-hooks/deploy/restart-proxy-sub
+                    chmod 755 /etc/letsencrypt/renewal-hooks/deploy/restart-proxy-sub
+                    ok "已取得受信任的 HTTPS 证书：${sub_domain}"
+                else
+                    warn "Let's Encrypt 证书申请失败，请检查 DNS、80 端口和安全组；本次回退到自签名证书"
+                    sub_domain=""
+                fi
+            fi
+        fi
+    fi
+    if [[ -z "$sub_domain" ]]; then
+        sed -i '/^SUB_DOMAIN=/d' "$SUB_META"
+        ensure_self_signed_cert
+        cert_file="${CERT_DIR}/self.crt"
+        key_file="${CERT_DIR}/self.key"
+    fi
+    rebuild_subscription
+    source "$SUB_META"
+    py_bin="$(command -v python3)"
+    cat > /etc/systemd/system/proxy-sub.service <<EOF
+[Unit]
+Description=Proxy Subscription HTTPS Server
+After=network.target
+[Service]
+Type=simple
+ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${cert_file} ${key_file}
+Restart=always
+RestartSec=3s
+[Install]
+WantedBy=multi-user.target
+EOF
+    open_firewall_port "$SUB_PORT" "tcp"
+    if [[ -n "$sub_domain" ]]; then open_firewall_port 80 tcp; fi
+    systemctl daemon-reload
+    systemctl enable proxy-sub >/dev/null 2>&1 || true
+    systemctl restart proxy-sub
+    print_all_sub_links
+}
+
+# ====================== 协议添加函数 ======================
+
+add_xray_reality_vision() {
+    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]] && install_or_update_xray || return 1
+    init_xray_conf
+    local port sni uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then
+        port=443; sni="www.microsoft.com"
+    else
+        read -rp "监听端口 [默认 443]: " port; port="${port:-443}"
+        read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
+    fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    uuid="$("$XRAY_BIN" uuid)"
+    keys="$("$XRAY_BIN" x25519)"
+    priv="$(printf '%s\n' "$keys" | awk '/[Pp]rivate/ {print $NF; exit}' | tr -d '[:space:]')"
+    pub="$(printf '%s\n' "$keys" | awk '/([Pp]ublic|[Pp]assword)/ {print $NF; exit}' | tr -d '[:space:]')"
+    [[ -z "$uuid" || -z "$priv" || -z "$pub" ]] && { warn "密钥生成失败"; return 1; }
+    sid="$(openssl rand -hex 8)"
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    listen_ip="0.0.0.0"; [[ "$ip" == *:* ]] && listen_ip="::"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg s "$sni" --arg pr "$priv" --arg sid "$sid" '{
+      tag: "vless-reality-vision", listen: $l, port: $p, protocol: "vless",
+      settings: { clients: [{ id: $u, flow: "xtls-rprx-vision" }], decryption: "none" },
+      streamSettings: {
+        network: "tcp", security: "reality",
+        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid] }
+      },
+      sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-reality-vision")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+    open_firewall_port "$port" "tcp"
+    reload_xray_service || return 1
+
+    uri="vless://${uuid}@${uri_ip}:${port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${sni}&fp=chrome&pbk=${pub}&sid=${sid}&type=tcp#Xray-Vision-REALITY"
+    meta_json="$(jq -n --arg tag "vless-reality-vision" --arg name "Xray-Vision-REALITY" --arg type "vless-vision" \
+      --arg server "$ip" --argjson port "$port" --arg uuid "$uuid" --arg sni "$sni" \
+      --arg pbk "$pub" --arg sid "$sid" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, pbk:$pbk, sid:$sid, uri:$uri}')"
+    save_node_json "vless-reality-vision" "$meta_json"
+    ok "Xray-Vision-REALITY 创建成功 (TCP ${port})"
+}
+
+add_xray_reality_grpc() {
+    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]] && install_or_update_xray || return 1
+    init_xray_conf
+    local port sni sname uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then
+        port=8443; sni="www.apple.com"
+    else
+        read -rp "监听端口 [默认 8443]: " port; port="${port:-8443}"
+        read -rp "SNI 伪装域名 [默认 www.apple.com]: " sni; sni="${sni:-www.apple.com}"
+    fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    sname="grpc$(openssl rand -hex 3)"
+    uuid="$("$XRAY_BIN" uuid)"
+    keys="$("$XRAY_BIN" x25519)"
+    priv="$(printf '%s\n' "$keys" | awk '/[Pp]rivate/ {print $NF; exit}' | tr -d '[:space:]')"
+    pub="$(printf '%s\n' "$keys" | awk '/([Pp]ublic|[Pp]assword)/ {print $NF; exit}' | tr -d '[:space:]')"
+    [[ -z "$uuid" || -z "$priv" || -z "$pub" ]] && { warn "密钥生成失败"; return 1; }
+    sid="$(openssl rand -hex 8)"
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    listen_ip="0.0.0.0"; [[ "$ip" == *:* ]] && listen_ip="::"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg s "$sni" --arg pr "$priv" --arg sid "$sid" --arg sn "$sname" '{
+      tag: "vless-reality-grpc", listen: $l, port: $p, protocol: "vless",
+      settings: { clients: [{ id: $u }], decryption: "none" },
+      streamSettings: {
+        network: "grpc", security: "reality",
+        grpcSettings: { serviceName: $sn },
+        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid] }
+      },
+      sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-reality-grpc")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+    open_firewall_port "$port" "tcp"
+    reload_xray_service || return 1
+
+    uri="vless://${uuid}@${uri_ip}:${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pub}&sid=${sid}&type=grpc&serviceName=${sname}#Xray-gRPC-REALITY"
+    meta_json="$(jq -n --arg tag "vless-reality-grpc" --arg name "Xray-gRPC-REALITY" --arg type "vless-grpc" \
+      --arg server "$ip" --argjson port "$port" --arg uuid "$uuid" --arg sni "$sni" \
+      --arg pbk "$pub" --arg sid "$sid" --arg sn "$sname" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, pbk:$pbk, sid:$sid, service_name:$sn, uri:$uri}')"
+    save_node_json "vless-reality-grpc" "$meta_json"
+    ok "Xray-gRPC-REALITY 创建成功 (TCP ${port})"
+}
+
+add_sb_hy2() {
+    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]] && install_or_update_singbox || return 1
+    init_sb_conf
+    ensure_self_signed_cert
+    local port hop_range="" password ip uri_ip uri listen_ip mport_param="" ports_clash="" hop_fmt="" node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then
+        port=20443; hop_range="${2:-}"
+    else
+        read -rp "实际监听端口 (UDP) [默认 20443]: " port; port="${port:-20443}"
+        read -rp "端口跳跃范围 (如 25000:45000，直接回车跳过): " hop_range
+    fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    hop_range="$(printf '%s' "$hop_range" | sed 's/[[:space:]]//g; s/：/:/g; s/[~—–]/-/g')"
+    password="$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9')"
+    listen_ip="$(get_listen_addr)"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg pwd "$password" --arg crt "${CERT_DIR}/self.crt" --arg key "${CERT_DIR}/self.key" '{
+      type: "hysteria2", tag: "hy2-in", listen: $l, listen_port: $p,
+      users: [{ password: $pwd }],
+      tls: { enabled: true, certificate_path: $crt, key_path: $key }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "hy2-in")] + [$n])' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+    open_firewall_port "$port" "udp"
+
+    if [[ -n "$hop_range" && "$hop_range" =~ ^[0-9]+[:-][0-9]+$ ]]; then
+        hop_fmt="${hop_range//-/:}"
+        ports_clash="${hop_range//:/-}"
+        open_firewall_port "$hop_fmt" "udp"
+        iptables -t nat -D PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
+        iptables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port"
+        ip6tables -t nat -D PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
+        ip6tables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
+        netfilter-persistent save >/dev/null 2>&1 || true
+        mport_param="&mport=${ports_clash}"
+        ok "端口跳跃已开启: UDP ${hop_fmt} -> ${port}"
+    fi
+
+    reload_sb_service || return 1
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    uri="hysteria2://${password}@${uri_ip}:${port}?insecure=1&sni=bing.com${mport_param}#sing-box-Hy2"
+    meta_json="$(jq -n --arg tag "hy2-in" --arg name "sing-box-Hy2" --arg type "hysteria2" \
+      --arg server "$ip" --argjson port "$port" --arg ports "$ports_clash" \
+      --arg pwd "$password" --arg sni "bing.com" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, ports:$ports, password:$pwd, sni:$sni, uri:$uri}')"
+    save_node_json "hy2-in" "$meta_json"
+    ok "sing-box-Hy2 创建成功 (UDP ${port})"
+}
+
+add_sb_tuic() {
+    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]] && install_or_update_singbox || return 1
+    init_sb_conf
+    ensure_self_signed_cert
+    local port uuid password ip uri_ip uri listen_ip node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then port=20883
+    else read -rp "TUIC 监听端口 (UDP) [默认 20883]: " port; port="${port:-20883}"; fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    uuid="$(cat /proc/sys/kernel/random/uuid)"
+    password="$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9')"
+    listen_ip="$(get_listen_addr)"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg pwd "$password" --arg crt "${CERT_DIR}/self.crt" --arg key "${CERT_DIR}/self.key" '{
+      type: "tuic", tag: "tuic-in", listen: $l, listen_port: $p,
+      users: [{ uuid: $u, password: $pwd }],
+      congestion_control: "bbr",
+      tls: { enabled: true, alpn: ["h3"], certificate_path: $crt, key_path: $key }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "tuic-in")] + [$n])' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+    open_firewall_port "$port" "udp"
+    reload_sb_service || return 1
+
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    uri="tuic://${uuid}:${password}@${uri_ip}:${port}?congestion_control=bbr&alpn=h3&sni=bing.com&allow_insecure=1#sing-box-TUICv5"
+    meta_json="$(jq -n --arg tag "tuic-in" --arg name "sing-box-TUICv5" --arg type "tuic" \
+      --arg server "$ip" --argjson port "$port" --arg uuid "$uuid" \
+      --arg pwd "$password" --arg sni "bing.com" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, password:$pwd, sni:$sni, uri:$uri}')"
+    save_node_json "tuic-in" "$meta_json"
+    ok "sing-box-TUICv5 创建成功 (UDP ${port})"
+}
+
+add_sb_ss2022() {
+    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]] && install_or_update_singbox || return 1
+    init_sb_conf
+    local port password ip uri_ip listen_ip userinfo uri node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then port=21443
+    else read -rp "SS2022 监听端口 [默认 21443]: " port; port="${port:-21443}"; fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    password="$(openssl rand -base64 32 | tr -d '[:space:]')"
+    listen_ip="$(get_listen_addr)"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg pwd "$password" '{
+      type: "shadowsocks", tag: "ss2022-in", listen: $l, listen_port: $p,
+      method: "2022-blake3-aes-256-gcm", password: $pwd
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "ss2022-in")] + [$n])' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+    open_firewall_port "$port" "tcp"
+    open_firewall_port "$port" "udp"
+    reload_sb_service || return 1
+
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    userinfo="$(printf '2022-blake3-aes-256-gcm:%s' "$password" | base64 -w 0)"
+    uri="ss://${userinfo}@${uri_ip}:${port}#sing-box-SS2022"
+    meta_json="$(jq -n --arg tag "ss2022-in" --arg name "sing-box-SS2022" --arg type "ss2022" \
+      --arg server "$ip" --argjson port "$port" --arg cipher "2022-blake3-aes-256-gcm" \
+      --arg pwd "$password" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, cipher:$cipher, password:$pwd, uri:$uri}')"
+    save_node_json "ss2022-in" "$meta_json"
+    ok "sing-box-SS2022 创建成功 (TCP+UDP ${port})"
+}
+
+# ====================== 多用户支持 ======================
+
+add_extra_user() {
+    [[ -s "$NODES_JSON" ]] || { warn "请先创建至少一个主协议节点"; return 1; }
+
+    echo -e "\n${BLUE}--- 选择要添加用户的协议 ---${NC}"
+    echo "  1. VLESS Reality Vision"
+    echo "  2. VLESS gRPC Reality"
+    echo "  3. Hysteria2"
+    echo "  4. TUIC v5"
+    echo "  5. Shadowsocks 2022（当前版本暂不支持追加用户）"
+    echo "  0. 返回"
+    read -rp "请选择协议编号 [0-5]: " proto_choice
+    local base_tag=""
+    case "$proto_choice" in
+        1) base_tag="vless-reality-vision" ;;
+        2) base_tag="vless-reality-grpc" ;;
+        3) base_tag="hy2-in" ;;
+        4) base_tag="tuic-in" ;;
+        5) warn "Shadowsocks 2022 当前为单密码模式，暂不支持追加用户"; return 1 ;;
+        0|"") return 0 ;;
+        *) warn "编号无效"; return 1 ;;
+    esac
+    if ! jq -e --arg k "$base_tag" 'has($k)' "$NODES_JSON" >/dev/null 2>&1; then
+        warn "尚未部署该协议，请先创建对应主节点"; return 1
+    fi
+
+    local display_name user_suffix new_tag base_info
+    read -rp "请输入该用户名称（例如 Alice / 张三）: " display_name
+    display_name="$(printf '%s' "$display_name" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    [[ -n "$display_name" ]] || { warn "用户名称不能为空"; return 1; }
+
+    local sub_uuid sub_choice
+    echo "订阅 UUID 设置："
+    echo "  1. 随机生成 UUID（推荐）"
+    echo "  2. 自己输入 UUID"
+    read -rp "请选择 [1-2，默认 1]: " sub_choice
+    case "${sub_choice:-1}" in
+        1) sub_uuid="$(cat /proc/sys/kernel/random/uuid)" ;;
+        2)
+            read -rp "请输入订阅 UUID（格式：xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）: " sub_uuid
+            sub_uuid="$(printf '%s' "$sub_uuid" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+            if [[ ! "$sub_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+                warn "UUID 格式不正确"; return 1
+            fi
+            ;;
+        *) warn "选择无效"; return 1 ;;
+    esac
+    if jq -e --arg u "$sub_uuid" '[.[] | .sub_uuid // empty] | index($u) != null' "$NODES_JSON" >/dev/null 2>&1; then
+        warn "这个订阅 UUID 已被使用，请重新添加并换一个 UUID"; return 1
+    fi
+
+    user_suffix="$(openssl rand -hex 3)"
+    new_tag="${base_tag}-u${user_suffix}"
+    base_info="$(jq -c --arg k "$base_tag" '.[$k]' "$NODES_JSON")"
+    local server port sni pbk sid service_name
+    server="$(echo "$base_info" | jq -r '.server')"
+    port="$(echo "$base_info" | jq -r '.port')"
+    sni="$(echo "$base_info" | jq -r '.sni // "bing.com"')"
+    pbk="$(echo "$base_info" | jq -r '.pbk // empty')"
+    sid="$(echo "$base_info" | jq -r '.sid // empty')"
+    service_name="$(echo "$base_info" | jq -r '.service_name // empty')"
+
+    local new_uuid new_password uri meta_json name ports_clash mport
+    case "$base_tag" in
+        vless-reality-vision)
+            new_uuid="$("$XRAY_BIN" uuid)"
+            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u, flow: "xtls-rprx-vision"}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+            reload_xray_service || return 1
+            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=tcp#${display_name}"
+            name="${display_name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-vision" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,uri:$uri}')" ;;
+        vless-reality-grpc)
+            new_uuid="$("$XRAY_BIN" uuid)"
+            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+            reload_xray_service || return 1
+            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=grpc&serviceName=${service_name}#${display_name}"
+            name="${display_name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-grpc" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg sn "$service_name" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,service_name:$sn,uri:$uri}')" ;;
+        hy2-in)
+            new_password="$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9')"
+            jq --arg t "$base_tag" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+            reload_sb_service || return 1
+            ports_clash="$(echo "$base_info" | jq -r '.ports // empty')"; mport=""; [[ -n "$ports_clash" ]] && mport="&mport=${ports_clash}"
+            uri="hysteria2://${new_password}@$(format_uri_host "$server"):${port}?insecure=1&sni=${sni}${mport}#${display_name}"
+            name="${display_name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "hysteria2" --arg server "$server" --argjson port "$port" --arg ports "$ports_clash" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,ports:$ports,password:$pwd,sni:$sni,uri:$uri}')" ;;
+        tuic-in)
+            new_uuid="$(cat /proc/sys/kernel/random/uuid)"; new_password="$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9')"
+            jq --arg t "$base_tag" --arg u "$new_uuid" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{uuid:$u,password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+            reload_sb_service || return 1
+            uri="tuic://${new_uuid}:${new_password}@$(format_uri_host "$server"):${port}?congestion_control=bbr&alpn=h3&sni=${sni}&allow_insecure=1#${display_name}"
+            name="${display_name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "tuic" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,password:$pwd,sni:$sni,uri:$uri}')" ;;
+    esac
+
+    meta_json="$(printf '%s' "$meta_json" | jq --arg b "$base_tag" --arg n "$display_name" --arg su "$sub_uuid" '. + {base_tag:$b,user_label:$n,sub_uuid:$su} | .name=$n')"
+    save_node_json "$new_tag" "$meta_json"
+    ok "已添加用户：${display_name}"
+    echo -e "订阅 UUID：${GREEN}${sub_uuid}${NC}"
+    echo "该 UUID 用于订阅链接访问，不是 VLESS/TUIC 节点认证 UUID。"
+    print_all_sub_links
+}
+
+delete_node() {
+    [[ -s "$NODES_JSON" ]] || { warn "当前没有任何节点"; return 0; }
+    local -a tags=()
+    mapfile -t tags < <(jq -r 'keys[]' "$NODES_JSON")
+    ((${#tags[@]} > 0)) || { warn "当前没有任何节点"; return 0; }
+    echo -e "\n${BLUE}--- 选择要删除的节点 / 用户 ---${NC}"
+    local i tag label
+    for i in "${!tags[@]}"; do
+        tag="${tags[$i]}"
+        label="$(jq -r --arg k "$tag" '.[$k].name // $k' "$NODES_JSON")"
+        printf '  %2d. %-28s %s\n' "$((i+1))" "$label" "[$tag]"
+    done
+    echo "  0. 返回"
+    local choice del_tag confirm
+    read -rp "请选择编号 [0-${#tags[@]}]: " choice
+    [[ "$choice" == "0" || -z "$choice" ]] && return 0
+    [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#tags[@]} )) || { warn "编号无效"; return 1; }
+    del_tag="${tags[$((choice-1))]}"
+    label="$(jq -r --arg k "$del_tag" '.[$k].name // $k' "$NODES_JSON")"
+    read -rp "确认删除 [${label}]？输入 y 确认: " confirm
+    [[ "$confirm" == "y" || "$confirm" == "Y" ]] || { info "已取消"; return 0; }
+
+    local base_tag user_uuid user_password node_type child_tags
+    base_tag="$(jq -r --arg k "$del_tag" '.[$k].base_tag // empty' "$NODES_JSON")"
+    if [[ -n "$base_tag" ]]; then
+        node_type="$(jq -r --arg k "$del_tag" '.[$k].type' "$NODES_JSON")"
+        user_uuid="$(jq -r --arg k "$del_tag" '.[$k].uuid // empty' "$NODES_JSON")"
+        user_password="$(jq -r --arg k "$del_tag" '.[$k].password // empty' "$NODES_JSON")"
+        case "$node_type" in
+            vless-vision|vless-grpc)
+                if [[ -s "$XRAY_CONF" && -n "$user_uuid" ]]; then
+                    jq --arg t "$base_tag" --arg u "$user_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) |= map(select(.id != $u))' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+                    reload_xray_service || return 1
+                fi ;;
+            hysteria2)
+                if [[ -s "$SB_CONF" && -n "$user_password" ]]; then
+                    jq --arg t "$base_tag" --arg p "$user_password" '(.inbounds[] | select(.tag == $t) | .users) |= map(select(.password != $p))' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+                    reload_sb_service || return 1
+                fi ;;
+            tuic)
+                if [[ -s "$SB_CONF" && -n "$user_uuid" ]]; then
+                    jq --arg t "$base_tag" --arg u "$user_uuid" '(.inbounds[] | select(.tag == $t) | .users) |= map(select(.uuid != $u))' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+                    reload_sb_service || return 1
+                fi ;;
+            *) warn "该用户类型未实现服务端凭据撤销。"; return 1 ;;
+        esac
+        jq --arg k "$del_tag" 'del(.[$k])' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
+        rebuild_subscription
+        ok "用户已删除，节点认证凭据和个人订阅 UUID 均已撤销：${label}"
+        return 0
+    fi
+
+    child_tags="$(jq -r --arg b "$del_tag" 'to_entries[] | select(.value.base_tag == $b) | .key' "$NODES_JSON")"
+    case "$del_tag" in
+        vless-reality-vision|vless-reality-grpc)
+            if [[ -s "$XRAY_CONF" ]]; then
+                jq --arg t "$del_tag" '.inbounds = [.inbounds[] | select(.tag != $t)]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+                reload_xray_service || return 1
+            fi ;;
+        hy2-in|tuic-in|ss2022-in)
+            if [[ -s "$SB_CONF" ]]; then
+                jq --arg t "$del_tag" '.inbounds = [.inbounds[] | select(.tag != $t)]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+                reload_sb_service || return 1
+            fi ;;
+        *) warn "未知节点类型，未执行删除"; return 1 ;;
+    esac
+    jq --arg k "$del_tag" --arg b "$del_tag" 'del(.[$k]) | with_entries(select(.value.base_tag != $b))' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
+    rebuild_subscription
+    ok "主节点及其关联用户、订阅 UUID 和认证凭据已删除：${label}"
+}
+
+deploy_all_protocols() {
+    local hop_range=""
+    read -rp "是否为 Hysteria2 开启端口跳跃? 如 25000:45000 (直接回车跳过): " hop_range
+    info "开始一键部署全部 5 大主流协议..."
+    install_or_update_xray || warn "Xray 安装失败，将跳过"
+    install_or_update_singbox || warn "sing-box 安装失败，将跳过"
+
+    export SKIP_UPDATE=1
+    [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto || true; add_xray_reality_grpc auto || true; }
+    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$hop_range" || true; add_sb_tuic auto || true; add_sb_ss2022 auto || true; }
+    unset SKIP_UPDATE
+
+    enable_bbr
+    install_self_copy
+    setup_sub_service
+    ok "一键部署完成！以后输入 aa 打开菜单"
+}
+
+add_domain_routing() {
+    echo -e "\n${BLUE}--- 服务端分流规则管理 ---${NC}"
+    echo "1. 添加屏蔽域名"
+    echo "2. 接入本地 WARP SOCKS5（OpenAI / Netflix 解锁）"
+    read -rp "请选择 [1-2]: " rc
+    if [[ "$rc" == "1" ]]; then
+        local dom=""
+        read -rp "输入要屏蔽的域名后缀: " dom
+        dom="$(printf '%s' "$dom" | tr -d '[:space:]')"
+        [[ -z "$dom" ]] && return 0
+        [[ -s "$XRAY_CONF" ]] && jq --arg d "domain:${dom}" '.routing.rules += [{type:"field", domain:[$d], outboundTag:"block"}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
+        [[ -s "$SB_CONF" ]] && jq --arg d "$dom" '.route.rules += [{domain_suffix:[$d], action:"reject"}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
+        ok "已屏蔽: ${dom}"
+    elif [[ "$rc" == "2" ]]; then
+        local wp=""
+        read -rp "WARP SOCKS5 端口 [默认 40000]: " wp; wp="${wp:-40000}"
+        valid_port "$wp" || { warn "端口无效"; return 1; }
+        [[ -s "$SB_CONF" ]] && jq --argjson p "$wp" '
+          .outbounds = ([.outbounds[] | select(.tag != "warp-out")] + [{type:"socks", tag:"warp-out", server:"127.0.0.1", server_port:$p}]) |
+          .route.rules = ([.route.rules[] | select(.outbound != "warp-out")] + [{domain_suffix:["openai.com","chatgpt.com","netflix.com","nflxvideo.net"], action:"route", outbound:"warp-out"}])
+        ' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
+        [[ -s "$XRAY_CONF" ]] && jq --argjson p "$wp" '
+          .outbounds = ([.outbounds[] | select(.tag != "warp-out")] + [{protocol:"socks", tag:"warp-out", settings:{servers:[{address:"127.0.0.1", port:$p}]}}]) |
+          .routing.rules = ([.routing.rules[] | select(.outboundTag != "warp-out")] + [{type:"field", domain:["geosite:openai","geosite:netflix"], outboundTag:"warp-out"}])
+        ' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
+        ok "已分流至 WARP (${wp})"
+    fi
+}
+
+self_update() {
+    if [[ "$SCRIPT_URL" == *"YOUR_USERNAME"* ]]; then
+        warn "尚未设置 SCRIPT_URL，跳过脚本自更新"
+        return 0
+    fi
+    local tmp_script; tmp_script="$(mktemp)"
+    if curl -fsSL --max-time 30 --retry 2 "$SCRIPT_URL" -o "$tmp_script" && bash -n "$tmp_script"; then
+        install -m 755 "$tmp_script" "$SCRIPT_PATH"
+        ok "脚本已更新"
+    else
+        warn "脚本更新失败"
+    fi
+    rm -f "$tmp_script"
+}
+
+setup_auto_update_cron() {
+    install_self_copy
+    systemctl enable --now cron >/dev/null 2>&1 || true
+    local cur_cron; cur_cron="$(crontab -l 2>/dev/null || true)"
+    {
+        printf '%s\n' "$cur_cron" | grep -v "proxy-mgr --auto-update" || true
+        echo "0 4 * * * ${SCRIPT_PATH} --auto-update >> ${LOG_FILE} 2>&1"
+    } | crontab -
+    ok "已设置每日 04:00 自动更新内核"
+}
+
+uninstall_proxy_manager() {
+    echo -e "\n${RED}========== 卸载 Proxy Manager ==========${NC}"
+    echo "1. 卸载管理脚本及代理服务，保留配置、节点和证书数据"
+    echo "2. 完全卸载（同时删除配置、节点、订阅、证书及内核程序）"
+    echo "0. 取消"
+    local mode=""
+    read -rp "请选择 [0-2]: " mode
+    [[ "$mode" == "0" || -z "$mode" ]] && { info "已取消卸载"; return 0; }
+    [[ "$mode" == "1" || "$mode" == "2" ]] || { warn "选择无效"; return 1; }
+    echo -e "${YELLOW}警告：卸载后代理服务将停止，现有客户端节点将无法继续连接。${NC}"
+    read -rp "再次确认请输入 UNINSTALL：" confirm
+    [[ "$confirm" == "UNINSTALL" ]] || { info "确认不匹配，已取消"; return 0; }
+
+    systemctl disable --now proxy-xray proxy-singbox proxy-sub >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/proxy-xray.service \
+          /etc/systemd/system/proxy-singbox.service \
+          /etc/systemd/system/proxy-sub.service
+    systemctl daemon-reload >/dev/null 2>&1 || true
+
+    local current_cron
+    current_cron="$(crontab -l 2>/dev/null || true)"
+    printf '%s\n' "$current_cron" | grep -vE 'proxy-mgr --auto-update|/usr/local/bin/proxy-mgr --auto-update' | crontab - 2>/dev/null || true
+
+    [[ -L /usr/local/bin/aa && "$(readlink -f /usr/local/bin/aa 2>/dev/null)" == "$SCRIPT_PATH" ]] && rm -f /usr/local/bin/aa
+    rm -f "$SCRIPT_PATH"
+
+    if [[ "$mode" == "2" ]]; then
+        rm -rf "$WORK_DIR"
+        rm -f "$XRAY_BIN" "$SB_BIN"
+        rm -rf "$XRAY_ASSET_DIR"
+        rm -f "$LOG_FILE"
+        info "已删除 Proxy Manager 配置、节点订阅、证书及 Xray/sing-box 程序。"
+    else
+        info "已保留 ${WORK_DIR} 中的配置、节点、订阅和证书数据。"
+    fi
+    warn "为避免误删其他程序规则，本脚本不会清空系统防火墙规则；如曾开放代理端口，请按需手动关闭。"
+    ok "Proxy Manager 已卸载。"
+    exit 0
+}
+
+pause_back() {
+    echo ""
+    read -rp "按回车键返回主菜单..." _dummy || true
+}
+
+main_menu() {
+    check_root
+    check_os
+    detect_arch
+    install_self_copy
+    install_deps
+
+    if [[ "${1:-}" == "--uninstall" ]]; then
+        uninstall_proxy_manager
+    fi
+
+    if [[ "${1:-}" == "--auto-update" ]]; then
+        install_or_update_xray || true
+        install_or_update_singbox || true
+        self_update || true
+        exit 0
+    fi
+
+    while true; do
+        clear 2>/dev/null || true
+        echo -e "${BLUE}========================================================${NC}"
+        echo -e "   Proxy Manager v${SCRIPT_VERSION} (独立 UUID 订阅 + 数字化用户管理)"
+        echo -e "${BLUE}========================================================${NC}"
+        echo -e "  1. [一键] 部署 5 种协议 + 生成订阅（个人使用也可只选一种）"
+        echo -e "  2. [Xray]     VLESS + Vision + REALITY"
+        echo -e "  3. [Xray]     VLESS + gRPC + REALITY"
+        echo -e "  4. [sing-box] Hysteria2 (支持端口跳跃)"
+        echo -e "  5. [sing-box] TUIC v5"
+        echo -e "  6. [sing-box] Shadowsocks 2022"
+        echo -e "  7. 生成/刷新/查看 订阅链接 (HTTPS)"
+        echo -e "  8. 服务端分流管理 (屏蔽域名 / WARP)"
+        echo -e "  9. [可选] 添加额外用户（多人共用服务器时使用）"
+        echo -e " 10. 删除节点 / 用户（同步撤销用户凭据）"
+        echo -e " 11. 立即更新 Xray / sing-box 内核 & 脚本"
+        echo -e " 12. 开启 BBR / 开启每日自动更新"
+        echo -e " 13. 查看服务状态与节点链接"
+        echo -e " 14. 卸载脚本 / 代理服务"
+        echo -e "  0. 退出"
+        echo -e "${BLUE}========================================================${NC}"
+        local choice=""
+        read -rp "请选择操作 [0-14]: " choice || exit 0
+        case "$choice" in
+            1) deploy_all_protocols; pause_back ;;
+            2) add_xray_reality_vision && print_all_sub_links; pause_back ;;
+            3) add_xray_reality_grpc && print_all_sub_links; pause_back ;;
+            4) add_sb_hy2 && print_all_sub_links; pause_back ;;
+            5) add_sb_tuic && print_all_sub_links; pause_back ;;
+            6) add_sb_ss2022 && print_all_sub_links; pause_back ;;
+            7) setup_sub_service; pause_back ;;
+            8) add_domain_routing; pause_back ;;
+            9) add_extra_user; pause_back ;;
+            10) delete_node; pause_back ;;
+            11) install_or_update_xray || true; install_or_update_singbox || true; self_update || true; pause_back ;;
+            12) enable_bbr; setup_auto_update_cron; pause_back ;;
+            13)
+                systemctl status proxy-xray proxy-singbox proxy-sub --no-pager -l 2>/dev/null || true
+                echo -e "\n--- 已建节点 / 用户 ---"
+                [[ -s "$NODES_JSON" ]] && jq -r 'to_entries[] | "[\(.value.name)] \(.value.uri)"' "$NODES_JSON" || echo "暂无"
+                pause_back
+                ;;
+            14) uninstall_proxy_manager ;;
+            0) exit 0 ;;
+            *) warn "请输入 0-14"; sleep 1 ;;
+        esac
+    done
+}
+
+main_menu "$@"
+# === END OF SCRIPT ===
