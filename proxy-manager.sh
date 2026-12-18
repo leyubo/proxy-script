@@ -882,7 +882,7 @@ EOF
 # ====================== 协议添加函数 ======================
 
 add_xray_reality_vision() {
-    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]] && install_or_update_xray || return 1
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]]; then install_or_update_xray || return 1; fi
     init_xray_conf
     local port sni uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
@@ -926,7 +926,7 @@ add_xray_reality_vision() {
 }
 
 add_xray_reality_grpc() {
-    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]] && install_or_update_xray || return 1
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]]; then install_or_update_xray || return 1; fi
     init_xray_conf
     local port sni sname uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
@@ -972,7 +972,7 @@ add_xray_reality_grpc() {
 }
 
 add_sb_hy2() {
-    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]] && install_or_update_singbox || return 1
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
     init_sb_conf
     ensure_self_signed_cert
     local port hop_range="" password ip uri_ip uri listen_ip mport_param="" ports_clash="" hop_fmt="" node_json meta_json
@@ -1022,7 +1022,7 @@ add_sb_hy2() {
 }
 
 add_sb_tuic() {
-    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]] && install_or_update_singbox || return 1
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
     init_sb_conf
     ensure_self_signed_cert
     local port uuid password ip uri_ip uri listen_ip node_json meta_json
@@ -1056,7 +1056,7 @@ add_sb_tuic() {
 }
 
 add_sb_ss2022() {
-    [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]] && install_or_update_singbox || return 1
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
     init_sb_conf
     local port password ip uri_ip listen_ip userinfo uri node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then port=21443
