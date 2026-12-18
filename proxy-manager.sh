@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.7.0"
+SCRIPT_VERSION="2.7.1"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -464,7 +464,9 @@ class SubHandler(BaseHTTPRequestHandler):
         if not target:
             self.send_error(404, "Not Found"); return
         full_path = os.path.realpath(target)
-        if not full_path.startswith(legacy_root + os.sep) or not os.path.isfile(full_path):
+        # 允许管理员聚合订阅文件直接位于 legacy_root 根目录，
+        # 同时仍限制所有目标必须位于 legacy_root 内，防止目录穿越。
+        if not (full_path == legacy_root or full_path.startswith(legacy_root + os.sep)) or not os.path.isfile(full_path):
             self.send_error(404, "Not Found"); return
         with open(full_path, "rb") as f:
             content = f.read()
