@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Proxy Manager v2.7 - sing-box & Xray 双内核管理脚本
+# Proxy Manager v2.7.2 - sing-box & Xray 双内核管理脚本
 # 新增: 订阅 HTTPS | 多用户支持 | 智能分流 | 端口检测 | 节点删除
 # 适用系统: Debian 11/12, Ubuntu 20.04/22.04/24.04 (amd64 / arm64)
 # ==============================================================================
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.7.1"
+SCRIPT_VERSION="2.7.2"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -761,6 +761,34 @@ print_all_sub_links() {
     echo -e "${YELLOW}[提醒] 请放行安全组: TCP ${SUB_PORT}（订阅）以及各协议端口${NC}\n"
 }
 
+# 只查看现有订阅：不重新询问端口、管理员 UUID、域名或邮箱，也不修改订阅配置。
+view_subscription_links() {
+    if [[ ! -s "$SUB_META" ]]; then
+        warn "尚未配置订阅服务。请先选择“生成/配置订阅服务”完成首次设置。"
+        return 1
+    fi
+    if [[ ! -s "$NODES_JSON" ]] || ! jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1; then
+        warn "当前没有可供订阅的节点，请先添加节点。"
+        return 1
+    fi
+
+    # 订阅元数据仅来自本机配置文件，不向用户重复询问。
+    # shellcheck disable=SC1090
+    source "$SUB_META"
+    if [[ -z "${SUB_PORT:-}" || -z "${ADMIN_SUB_UUID:-}" || -z "${SUB_TOKEN:-}" ]]; then
+        warn "订阅配置不完整，请选择“生成/配置订阅服务”修复配置。"
+        return 1
+    fi
+
+    echo -e "\n${BLUE}--- 当前订阅配置 ---${NC}"
+    if systemctl is-active --quiet proxy-sub; then
+        ok "订阅服务运行中"
+    else
+        warn "订阅服务当前未运行；以下为已保存的订阅地址，请检查服务状态。"
+    fi
+    print_all_sub_links
+}
+
 setup_sub_service() {
     ensure_sub_meta
     source "$SUB_META"
@@ -1383,6 +1411,12 @@ main_menu() {
     install_deps
     migrate_subscription_service
 
+    # 直接查看订阅：proxy-mgr --show-sub（也支持 aa --show-sub）
+    if [[ "${1:-}" == "--show-sub" || "${1:-}" == "sub" ]]; then
+        view_subscription_links
+        exit $?
+    fi
+
     if [[ "${1:-}" == "--uninstall" ]]; then
         uninstall_proxy_manager
     fi
@@ -1414,6 +1448,7 @@ main_menu() {
         echo -e " 13. 查看服务状态与节点链接"
         echo -e " 14. 卸载脚本 / 代理服务"
         echo -e " 15. 仅更新管理脚本（保留节点和配置）"
+        echo -e " 16. 仅查看现有订阅链接（不重新输入配置）"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local choice=""
@@ -1439,8 +1474,9 @@ main_menu() {
                 ;;
             14) uninstall_proxy_manager ;;
             15) self_update; pause_back ;;
+            16) view_subscription_links; pause_back ;;
             0) exit 0 ;;
-            *) warn "请输入 0-15"; sleep 1 ;;
+            *) warn "请输入 0-16"; sleep 1 ;;
         esac
     done
 }
