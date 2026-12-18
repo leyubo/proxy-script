@@ -398,6 +398,7 @@ rules:
   - IP-CIDR6,::1/128,DIRECT,no-resolve
   - GEOSITE,private,DIRECT
   - GEOSITE,category-ads-all,广告拦截
+  - DOMAIN-SUFFIX,browserleaks.com,节点选择
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve
   - GEOSITE,google,节点选择
