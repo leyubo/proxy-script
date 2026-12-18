@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Proxy Manager v2.5 - sing-box & Xray 双内核全功能管理脚本 (生产增强版)
+# Proxy Manager v2.7 - sing-box & Xray 双内核管理脚本
 # 新增: 订阅 HTTPS | 多用户支持 | 智能分流 | 端口检测 | 节点删除
 # 适用系统: Debian 11/12, Ubuntu 20.04/22.04/24.04 (amd64 / arm64)
 # ==============================================================================
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.6.0"
+SCRIPT_VERSION="2.7.0"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -409,52 +409,77 @@ for n in nodes:
 PYEOF
 
     cat > "$SUB_SERVER_PY" <<'PYEOF'
+import json
 import os
-import sys
+import re
 import ssl
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 base_dir = os.path.realpath(sys.argv[1])
 port = int(sys.argv[2])
-token = sys.argv[3]
-cert_file = sys.argv[4]
-key_file = sys.argv[5]
-token_root = os.path.realpath(os.path.join(base_dir, token))
-allowed_prefix = f"/{token}/"
+legacy_token = sys.argv[3]
+admin_uuid = sys.argv[4]
+nodes_file = sys.argv[5]
+cert_file = sys.argv[6]
+key_file = sys.argv[7]
+legacy_root = os.path.realpath(os.path.join(base_dir, legacy_token))
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+def user_uuids():
+    try:
+        with open(nodes_file, encoding="utf-8") as f:
+            data = json.load(f)
+        return {str(v.get("sub_uuid", "")).lower() for v in data.values()
+                if v.get("user_label") and v.get("sub_uuid")}
+    except Exception:
+        return set()
 
 class SubHandler(BaseHTTPRequestHandler):
     def _serve(self, send_body=True):
-        path = self.path.split("?", 1)[0]
-        if not path.startswith(allowed_prefix) or ".." in path:
-            self.send_error(404, "Not Found")
-            return
-        full_path = os.path.realpath(os.path.join(base_dir, path.lstrip("/")))
-        if not full_path.startswith(token_root + os.sep) or not os.path.isfile(full_path):
-            self.send_error(404, "Not Found")
-            return
+        raw_path = self.path.split("?", 1)[0]
+        try:
+            path = __import__("urllib.parse", fromlist=["unquote"]).unquote(raw_path, errors="strict")
+        except Exception:
+            self.send_error(404); return
+        if "\\" in path or ".." in path or "%" in path or "//" in path:
+            self.send_error(404); return
+        parts = path.strip("/").split("/")
+        target = None
+        # 新格式：/<订阅UUID>/clash.yaml 或 /<订阅UUID>/v2ray.txt
+        if len(parts) == 2 and UUID_RE.fullmatch(parts[0]):
+            token, filename = parts
+            if token.lower() == admin_uuid.lower():
+                if filename in ("clash.yaml", "v2ray.txt"):
+                    target = os.path.join(legacy_root, filename)
+            elif token.lower() in user_uuids() and filename in ("clash.yaml", "v2ray.txt"):
+                target = os.path.join(legacy_root, "user", token.lower(), filename)
+        # 管理员可按单节点订阅；仍使用管理员 UUID 认证。
+        elif len(parts) == 3 and UUID_RE.fullmatch(parts[0]) and parts[0].lower() == admin_uuid.lower() and parts[1] == "single":
+            if re.fullmatch(r"[A-Za-z0-9_.-]+\.(yaml|txt)", parts[2]):
+                target = os.path.join(legacy_root, "single", parts[2])
+        # 兼容旧版 /<旧Token>/... 链接，便于升级后旧订阅短期继续使用。
+        elif len(parts) >= 2 and parts[0] == legacy_token and all(x not in ("", ".", "..") for x in parts):
+            target = os.path.join(base_dir, *parts)
+        if not target:
+            self.send_error(404, "Not Found"); return
+        full_path = os.path.realpath(target)
+        if not full_path.startswith(legacy_root + os.sep) or not os.path.isfile(full_path):
+            self.send_error(404, "Not Found"); return
         with open(full_path, "rb") as f:
             content = f.read()
         self.send_response(200)
-        if full_path.endswith(".yaml"):
-            self.send_header("Content-Type", "text/yaml; charset=utf-8")
-            self.send_header("Content-Disposition", f'inline; filename="{os.path.basename(full_path)}"')
-        else:
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("profile-update-interval", "24")
+        self.send_header("Content-Type", "text/yaml; charset=utf-8" if full_path.endswith(".yaml") else "text/plain; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("profile-update-interval", "24")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         if send_body:
             self.wfile.write(content)
 
-    def do_GET(self):
-        self._serve(True)
-
-    def do_HEAD(self):
-        self._serve(False)
-
-    def log_message(self, format, *args):
-        return
+    def do_GET(self): self._serve(True)
+    def do_HEAD(self): self._serve(False)
+    def log_message(self, fmt, *args): return
 
 httpd = ThreadingHTTPServer(("0.0.0.0", port), SubHandler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -646,12 +671,21 @@ EOF
 }
 
 ensure_sub_meta() {
+    mkdir -p "$WORK_DIR"
     if [[ ! -s "$SUB_META" ]]; then
-        local token port
+        local token port admin_uuid
         token="$(openssl rand -hex 32)"
         port="$(shuf -i 30000-55000 -n 1)"
-        echo "SUB_TOKEN=${token}" > "$SUB_META"
-        echo "SUB_PORT=${port}" >> "$SUB_META"
+        admin_uuid="$(cat /proc/sys/kernel/random/uuid)"
+        {
+            echo "SUB_TOKEN=${token}"
+            echo "SUB_PORT=${port}"
+            echo "ADMIN_SUB_UUID=${admin_uuid}"
+        } > "$SUB_META"
+    else
+        grep -q '^SUB_TOKEN=' "$SUB_META" || echo "SUB_TOKEN=$(openssl rand -hex 32)" >> "$SUB_META"
+        grep -q '^SUB_PORT=' "$SUB_META" || echo "SUB_PORT=$(shuf -i 30000-55000 -n 1)" >> "$SUB_META"
+        grep -q '^ADMIN_SUB_UUID=' "$SUB_META" || echo "ADMIN_SUB_UUID=$(cat /proc/sys/kernel/random/uuid)" >> "$SUB_META"
     fi
 }
 
@@ -694,9 +728,9 @@ print_all_sub_links() {
         echo -e "${YELLOW}提示：当前使用 IP 自签名证书，客户端可能需要启用“允许不安全证书”；建议绑定域名并申请受信任证书。${NC}\n"
     fi
     echo -e "${BLUE}[聚合 - Clash Verge Rev / Mihomo]${NC}"
-    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/clash.yaml${NC}\n"
+    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/clash.yaml${NC}\n"
     echo -e "${BLUE}[聚合 - v2rayN / v2rayNG / Shadowrocket]${NC}"
-    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/v2ray.txt${NC}\n"
+    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/v2ray.txt${NC}\n"
 
     if [[ -s "$NODES_JSON" ]]; then
         local tags
@@ -708,15 +742,15 @@ print_all_sub_links() {
                 local name
                 name="$(jq -r --arg k "$tag" '.[$k].name' "$NODES_JSON")"
                 echo -e "  * ${GREEN}${name}${NC} (${tag}):"
-                echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/single/${tag}.txt${NC}"
-                echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/single/${tag}.yaml${NC}"
+                echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/single/${tag}.txt${NC}"
+                echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/single/${tag}.yaml${NC}"
                 local sub_uuid user_label
                 sub_uuid="$(jq -r --arg k "$tag" '.[$k].sub_uuid // empty' "$NODES_JSON")"
                 user_label="$(jq -r --arg k "$tag" '.[$k].user_label // empty' "$NODES_JSON")"
                 if [[ -n "$sub_uuid" && -n "$user_label" ]]; then
                     echo -e "    ${GREEN}个人 UUID 订阅（${user_label}）:${NC}"
-                    echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/user/${sub_uuid}/v2ray.txt${NC}"
-                    echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${SUB_TOKEN}/user/${sub_uuid}/clash.yaml${NC}"
+                    echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${sub_uuid}/v2ray.txt${NC}"
+                    echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${sub_uuid}/clash.yaml${NC}"
                 fi
             done <<< "$tags"
             echo ""
@@ -728,6 +762,26 @@ print_all_sub_links() {
 setup_sub_service() {
     ensure_sub_meta
     source "$SUB_META"
+    local chosen_port="" chosen_admin_uuid=""
+    read -rp "请输入订阅端口（直接回车使用默认值 ${SUB_PORT}）: " chosen_port
+    chosen_port="${chosen_port:-$SUB_PORT}"
+    if ! valid_port "$chosen_port" || (( chosen_port < 1024 )); then
+        warn "端口无效，请输入 1024-65535 之间的端口"; return 1
+    fi
+    if [[ "$chosen_port" != "$SUB_PORT" ]] && ! check_port_available "$chosen_port"; then
+        warn "端口 ${chosen_port} 已被占用，请更换端口"; return 1
+    fi
+    SUB_PORT="$chosen_port"
+    read -rp "请输入管理员订阅 UUID（直接回车使用默认值 ${ADMIN_SUB_UUID}）: " chosen_admin_uuid
+    chosen_admin_uuid="$(printf '%s' "${chosen_admin_uuid:-$ADMIN_SUB_UUID}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    if [[ ! "$chosen_admin_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+        warn "管理员订阅 UUID 格式不正确"; return 1
+    fi
+    if [[ -s "$NODES_JSON" ]] && jq -e --arg u "$chosen_admin_uuid" '[.[] | .sub_uuid // empty] | index($u) != null' "$NODES_JSON" >/dev/null 2>&1; then
+        warn "管理员订阅 UUID 与个人订阅 UUID 重复，请更换"; return 1
+    fi
+    ADMIN_SUB_UUID="$chosen_admin_uuid"
+    { grep -vE '^(SUB_PORT|ADMIN_SUB_UUID)=' "$SUB_META" 2>/dev/null || true; echo "SUB_PORT=${SUB_PORT}"; echo "ADMIN_SUB_UUID=${ADMIN_SUB_UUID}"; } > "${SUB_META}.tmp" && mv "${SUB_META}.tmp" "$SUB_META"
     local cert_file="${CERT_DIR}/self.crt" key_file="${CERT_DIR}/self.key"
     local sub_domain="${SUB_DOMAIN:-}" email="" py_bin
     local domain_input=""
@@ -781,7 +835,7 @@ Description=Proxy Subscription HTTPS Server
 After=network.target
 [Service]
 Type=simple
-ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${cert_file} ${key_file}
+ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${ADMIN_SUB_UUID} ${NODES_JSON} ${cert_file} ${key_file}
 Restart=always
 RestartSec=3s
 [Install]
@@ -1035,22 +1089,14 @@ add_extra_user() {
     display_name="$(printf '%s' "$display_name" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
     [[ -n "$display_name" ]] || { warn "用户名称不能为空"; return 1; }
 
-    local sub_uuid sub_choice
-    echo "订阅 UUID 设置："
-    echo "  1. 随机生成 UUID（推荐）"
-    echo "  2. 自己输入 UUID"
-    read -rp "请选择 [1-2，默认 1]: " sub_choice
-    case "${sub_choice:-1}" in
-        1) sub_uuid="$(cat /proc/sys/kernel/random/uuid)" ;;
-        2)
-            read -rp "请输入订阅 UUID（格式：xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）: " sub_uuid
-            sub_uuid="$(printf '%s' "$sub_uuid" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-            if [[ ! "$sub_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-                warn "UUID 格式不正确"; return 1
-            fi
-            ;;
-        *) warn "选择无效"; return 1 ;;
-    esac
+    local sub_uuid
+    read -rp "请输入该用户订阅 UUID（直接回车随机生成）: " sub_uuid
+    sub_uuid="$(printf '%s' "$sub_uuid" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    if [[ -z "$sub_uuid" ]]; then
+        sub_uuid="$(cat /proc/sys/kernel/random/uuid)"
+    elif [[ ! "$sub_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+        warn "UUID 格式不正确"; return 1
+    fi
     if jq -e --arg u "$sub_uuid" '[.[] | .sub_uuid // empty] | index($u) != null' "$NODES_JSON" >/dev/null 2>&1; then
         warn "这个订阅 UUID 已被使用，请重新添加并换一个 UUID"; return 1
     fi
@@ -1231,11 +1277,14 @@ self_update() {
         return 0
     fi
     local tmp_script; tmp_script="$(mktemp)"
-    if curl -fsSL --max-time 30 --retry 2 "$SCRIPT_URL" -o "$tmp_script" && bash -n "$tmp_script"; then
+    if curl -fsSL --max-time 30 --retry 2 "$SCRIPT_URL" -o "$tmp_script" && [[ $(wc -c < "$tmp_script") -gt 20000 ]] && bash -n "$tmp_script"; then
+        if [[ -f "$SCRIPT_PATH" ]]; then cp -a "$SCRIPT_PATH" "${SCRIPT_PATH}.bak.$(date +%Y%m%d%H%M%S)"; fi
         install -m 755 "$tmp_script" "$SCRIPT_PATH"
-        ok "脚本已更新"
+        ok "脚本已更新；旧版本已备份"
     else
-        warn "脚本更新失败"
+        warn "脚本更新失败：下载文件过小或语法检查未通过，旧版本未改动"
+        rm -f "$tmp_script"
+        return 1
     fi
     rm -f "$tmp_script"
 }
@@ -1291,6 +1340,34 @@ uninstall_proxy_manager() {
     exit 0
 }
 
+migrate_subscription_service() {
+    # 升级旧版时同步订阅服务启动参数，避免旧 systemd 参数导致重启后服务无法启动。
+    [[ -f /etc/systemd/system/proxy-sub.service && -s "$SUB_META" ]] || return 0
+    source "$SUB_META"
+    [[ -n "${SUB_TOKEN:-}" && -n "${SUB_PORT:-}" && -n "${ADMIN_SUB_UUID:-}" ]] || return 0
+    local cert_file="${CERT_DIR}/self.crt" key_file="${CERT_DIR}/self.key" py_bin
+    if [[ -n "${SUB_DOMAIN:-}" && -s "/etc/letsencrypt/live/${SUB_DOMAIN}/fullchain.pem" && -s "/etc/letsencrypt/live/${SUB_DOMAIN}/privkey.pem" ]]; then
+        cert_file="/etc/letsencrypt/live/${SUB_DOMAIN}/fullchain.pem"
+        key_file="/etc/letsencrypt/live/${SUB_DOMAIN}/privkey.pem"
+    fi
+    [[ -s "$cert_file" && -s "$key_file" ]] || return 0
+    py_bin="$(command -v python3)"
+    cat > /etc/systemd/system/proxy-sub.service <<EOF
+[Unit]
+Description=Proxy Subscription HTTPS Server
+After=network.target
+[Service]
+Type=simple
+ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${ADMIN_SUB_UUID} ${NODES_JSON} ${cert_file} ${key_file}
+Restart=always
+RestartSec=3s
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务升级重启失败，请进入订阅管理重新配置并检查证书"
+}
+
 pause_back() {
     echo ""
     read -rp "按回车键返回主菜单..." _dummy || true
@@ -1302,6 +1379,7 @@ main_menu() {
     detect_arch
     install_self_copy
     install_deps
+    migrate_subscription_service
 
     if [[ "${1:-}" == "--uninstall" ]]; then
         uninstall_proxy_manager
@@ -1317,7 +1395,7 @@ main_menu() {
     while true; do
         clear 2>/dev/null || true
         echo -e "${BLUE}========================================================${NC}"
-        echo -e "   Proxy Manager v${SCRIPT_VERSION} (独立 UUID 订阅 + 数字化用户管理)"
+        echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)"
         echo -e "${BLUE}========================================================${NC}"
         echo -e "  1. [一键] 部署 5 种协议 + 生成订阅（个人使用也可只选一种）"
         echo -e "  2. [Xray]     VLESS + Vision + REALITY"
@@ -1333,10 +1411,11 @@ main_menu() {
         echo -e " 12. 开启 BBR / 开启每日自动更新"
         echo -e " 13. 查看服务状态与节点链接"
         echo -e " 14. 卸载脚本 / 代理服务"
+        echo -e " 15. 仅更新管理脚本（保留节点和配置）"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local choice=""
-        read -rp "请选择操作 [0-14]: " choice || exit 0
+        read -rp "请选择操作 [0-15]: " choice || exit 0
         case "$choice" in
             1) deploy_all_protocols; pause_back ;;
             2) add_xray_reality_vision && print_all_sub_links; pause_back ;;
@@ -1357,8 +1436,9 @@ main_menu() {
                 pause_back
                 ;;
             14) uninstall_proxy_manager ;;
+            15) self_update; pause_back ;;
             0) exit 0 ;;
-            *) warn "请输入 0-14"; sleep 1 ;;
+            *) warn "请输入 0-15"; sleep 1 ;;
         esac
     done
 }
