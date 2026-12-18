@@ -9,7 +9,7 @@ set -uo pipefail
 
 SCRIPT_VERSION="2.5.1"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
-SCRIPT_URL="https://raw.githubusercontent.com/YOUR_USERNAME/YOUR_REPO/main/proxy-manager.sh"
+SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
 WORK_DIR="/etc/proxy-mgr"
 NODES_JSON="${WORK_DIR}/nodes.json"
