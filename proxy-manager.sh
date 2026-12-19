@@ -209,13 +209,11 @@ open_firewall_port() {
 }
 
 ensure_self_signed_cert() {
-    local cert_ip
-    cert_ip="$(get_public_ip)"
-    if [[ ! -s "${CERT_DIR}/self.crt" || ! -s "${CERT_DIR}/self.key" ]] || ! openssl x509 -in "${CERT_DIR}/self.crt" -noout -ext subjectAltName 2>/dev/null | grep -Fq "IP:${cert_ip}"; then
+    if [[ ! -s "${CERT_DIR}/self.crt" || ! -s "${CERT_DIR}/self.key" ]] || ! openssl x509 -in "${CERT_DIR}/self.crt" -noout -ext subjectAltName 2>/dev/null | grep -Fq "DNS:bing.com"; then
         info "正在生成自签名 TLS 证书..."
         openssl ecparam -name prime256v1 -genkey -noout -out "${CERT_DIR}/self.key" >>"$LOG_FILE" 2>&1 || err "私钥生成失败"
         openssl req -x509 -new -nodes -key "${CERT_DIR}/self.key" -out "${CERT_DIR}/self.crt" \
-            -subj "/CN=${cert_ip}" -addext "subjectAltName=IP:${cert_ip}" -days 3650 >>"$LOG_FILE" 2>&1 || err "证书生成失败"
+            -subj "/CN=bing.com" -addext "subjectAltName=DNS:bing.com,DNS:www.bing.com" -days 3650 >>"$LOG_FILE" 2>&1 || err "证书生成失败"
     fi
 }
 
@@ -1011,12 +1009,17 @@ EOF
 
 # ====================== 协议添加函数 ======================
 
+random_sni() {
+    local pool=("www.microsoft.com" "www.apple.com" "www.amazon.com" "www.cloudflare.com" "www.bing.com" "www.samsung.com" "www.intel.com" "www.nvidia.com")
+    echo "${pool[$((RANDOM % ${#pool[@]}))]}"
+}
+
 add_xray_reality_vision() {
     if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]]; then install_or_update_xray || return 1; fi
     init_xray_conf
     local port sni uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port="${2:-443}"; sni="www.microsoft.com"
+        port="${2:-443}"; sni="$(random_sni)"
     else
         pick_port 443; port="$PICKED_PORT"
         read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
@@ -1060,7 +1063,7 @@ add_xray_reality_grpc() {
     init_xray_conf
     local port sni sname uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port="${2:-8443}"; sni="www.apple.com"
+        port="${2:-8443}"; sni="$(random_sni)"
     else
         pick_port 8443; port="$PICKED_PORT"
         read -rp "SNI 伪装域名 [默认 www.apple.com]: " sni; sni="${sni:-www.apple.com}"
@@ -1106,7 +1109,7 @@ add_xray_reality_xhttp() {
     init_xray_conf
     local port sni path uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port="${2:-20843}"; sni="www.microsoft.com"
+        port="${2:-20843}"; sni="$(random_sni)"
     else
         pick_port 20843; port="$PICKED_PORT"
         read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
@@ -1451,7 +1454,8 @@ deploy_all_protocols() {
             ;;
         *) ;;
     esac
-    read -rp "是否为 Hysteria2 开启端口跳跃? 如 25000:45000 (直接回车跳过): " hop_range
+    read -rp "Hysteria2 端口跳跃范围 [回车默认开启 25000:45000，输入 0 关闭]: " hop_range
+    if [[ -z "$hop_range" ]]; then hop_range="25000:45000"; elif [[ "$hop_range" == "0" ]]; then hop_range=""; fi
     info "开始一键部署全部 6 大主流协议..."
     install_or_update_xray || warn "Xray 安装失败，将跳过"
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
