@@ -1215,9 +1215,14 @@ add_sb_hy2() {
         hop_fmt="${hop_range//-/:}"
         ports_clash="${hop_range//:/-}"
         open_firewall_port "$hop_fmt" "udp"
-        iptables -t nat -D PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
+        # 清理历次部署残留的跳跃转发规则（旧规则排在前面会劫持流量）
+        local ipt old_rule
+        for ipt in iptables ip6tables; do
+            while read -r old_rule; do
+                [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
+            done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' || true)
+        done
         iptables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port"
-        ip6tables -t nat -D PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
         ip6tables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
         netfilter-persistent save >/dev/null 2>&1 || true
         mport_param="&mport=${ports_clash}"
