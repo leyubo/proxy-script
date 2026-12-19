@@ -1268,30 +1268,90 @@ add_sb_tuic() {
 
 # ====================== 多用户支持 ======================
 
+add_user_to_protocol() {
+    local base_tag="$1" display_name="$2" sub_uuid="$3"
+    jq -e --arg k "$base_tag" 'has($k)' "$NODES_JSON" >/dev/null 2>&1 || { warn "尚未部署 ${base_tag}，跳过"; return 1; }
+    local user_suffix new_tag base_info server port sni pbk sid service_name path
+    user_suffix="$(openssl rand -hex 3)"
+    new_tag="${base_tag}-u${user_suffix}"
+    base_info="$(jq -c --arg k "$base_tag" '.[$k]' "$NODES_JSON")"
+    server="$(echo "$base_info" | jq -r '.server')"
+    port="$(echo "$base_info" | jq -r '.port')"
+    sni="$(echo "$base_info" | jq -r '.sni // "bing.com"')"
+    pbk="$(echo "$base_info" | jq -r '.pbk // empty')"
+    sid="$(echo "$base_info" | jq -r '.sid // empty')"
+    service_name="$(echo "$base_info" | jq -r '.service_name // empty')"
+    path="$(echo "$base_info" | jq -r '.path // empty')"
+
+    local new_uuid new_password uri meta_json name ports_clash mport
+    name="${display_name}-$(echo "$base_info" | jq -r '.name')"
+    case "$base_tag" in
+        vless-reality-vision)
+            new_uuid="$("$XRAY_BIN" uuid)"
+            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u, flow: "xtls-rprx-vision"}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=tcp#${name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-vision" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,uri:$uri}')" ;;
+        vless-reality-grpc)
+            new_uuid="$("$XRAY_BIN" uuid)"
+            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=grpc&serviceName=${service_name}#${name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-grpc" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg sn "$service_name" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,service_name:$sn,uri:$uri}')" ;;
+        vless-reality-xhttp)
+            new_uuid="$("$XRAY_BIN" uuid)"
+            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=xhttp&path=${path}&mode=auto#${name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-xhttp" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg path "$path" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,path:$path,uri:$uri}')" ;;
+        hy2-in)
+            new_password="$(openssl rand -hex 16)"
+            jq --arg t "$base_tag" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+            ports_clash="$(echo "$base_info" | jq -r '.ports // empty')"; mport=""; [[ -n "$ports_clash" ]] && mport="&mport=${ports_clash}"
+            uri="hysteria2://${new_password}@$(format_uri_host "$server"):${port}?insecure=1&sni=${sni}${mport}#${name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "hysteria2" --arg server "$server" --argjson port "$port" --arg ports "$ports_clash" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,ports:$ports,password:$pwd,sni:$sni,uri:$uri}')" ;;
+        tuic-in)
+            new_uuid="$(cat /proc/sys/kernel/random/uuid)"; new_password="$(openssl rand -hex 16)"
+            jq --arg t "$base_tag" --arg u "$new_uuid" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{uuid:$u,password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+            uri="tuic://${new_uuid}:${new_password}@$(format_uri_host "$server"):${port}?congestion_control=bbr&alpn=h3&sni=${sni}&allow_insecure=1#${name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "tuic" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,password:$pwd,sni:$sni,uri:$uri}')" ;;
+        anytls-in)
+            new_password="$(openssl rand -hex 16)"
+            jq --arg t "$base_tag" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+            uri="anytls://${new_password}@$(format_uri_host "$server"):${port}?insecure=1&sni=${sni}#${name}"
+            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "anytls" --arg server "$server" --argjson port "$port" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,password:$pwd,sni:$sni,uri:$uri}')" ;;
+        *) warn "未知协议 ${base_tag}"; return 1 ;;
+    esac
+    meta_json="$(printf '%s' "$meta_json" | jq --arg b "$base_tag" --arg n "$display_name" --arg su "$sub_uuid" '. + {base_tag:$b,user_label:$n,sub_uuid:$su}')"
+    save_node_json "$new_tag" "$meta_json"
+    ok "已添加用户节点: ${name}"
+}
+
 add_extra_user() {
     [[ -s "$NODES_JSON" ]] || { warn "请先创建至少一个主协议节点"; return 1; }
 
-    echo -e "\n${BLUE}--- 选择要添加用户的协议 ---${NC}"
+    echo -e "
+${BLUE}--- 选择要添加用户的协议 ---${NC}"
     echo "  1. VLESS Reality Vision"
     echo "  2. VLESS gRPC Reality"
-    echo "  3. Hysteria2"
-    echo "  4. TUIC v5"
+    echo "  3. VLESS XHTTP Reality"
+    echo "  4. Hysteria2"
+    echo "  5. TUIC v5"
+    echo "  6. AnyTLS"
+    echo "  A. 六个协议一起添加（汇总）"
     echo "  0. 返回"
-    read -rp "请选择协议编号 [0-4]: " proto_choice
-    local base_tag=""
+    read -rp "请选择协议编号 [0-6 / A]: " proto_choice
+    local -a base_tags=()
     case "$proto_choice" in
-        1) base_tag="vless-reality-vision" ;;
-        2) base_tag="vless-reality-grpc" ;;
-        3) base_tag="hy2-in" ;;
-        4) base_tag="tuic-in" ;;
+        1) base_tags=("vless-reality-vision") ;;
+        2) base_tags=("vless-reality-grpc") ;;
+        3) base_tags=("vless-reality-xhttp") ;;
+        4) base_tags=("hy2-in") ;;
+        5) base_tags=("tuic-in") ;;
+        6) base_tags=("anytls-in") ;;
+        A|a) base_tags=("vless-reality-vision" "vless-reality-grpc" "vless-reality-xhttp" "hy2-in" "tuic-in" "anytls-in") ;;
         0|"") return 0 ;;
         *) warn "编号无效"; return 1 ;;
     esac
-    if ! jq -e --arg k "$base_tag" 'has($k)' "$NODES_JSON" >/dev/null 2>&1; then
-        warn "尚未部署该协议，请先创建对应主节点"; return 1
-    fi
 
-    local display_name user_suffix new_tag base_info
+    local display_name
     read -rp "请输入该用户名称（例如 Alice / 张三）: " display_name
     display_name="$(printf '%s' "$display_name" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
     [[ -n "$display_name" ]] || { warn "用户名称不能为空"; return 1; }
@@ -1308,55 +1368,17 @@ add_extra_user() {
         warn "这个订阅 UUID 已被使用，请重新添加并换一个 UUID"; return 1
     fi
 
-    user_suffix="$(openssl rand -hex 3)"
-    new_tag="${base_tag}-u${user_suffix}"
-    base_info="$(jq -c --arg k "$base_tag" '.[$k]' "$NODES_JSON")"
-    local server port sni pbk sid service_name
-    server="$(echo "$base_info" | jq -r '.server')"
-    port="$(echo "$base_info" | jq -r '.port')"
-    sni="$(echo "$base_info" | jq -r '.sni // "bing.com"')"
-    pbk="$(echo "$base_info" | jq -r '.pbk // empty')"
-    sid="$(echo "$base_info" | jq -r '.sid // empty')"
-    service_name="$(echo "$base_info" | jq -r '.service_name // empty')"
-
-    local new_uuid new_password uri meta_json name ports_clash mport
-    case "$base_tag" in
-        vless-reality-vision)
-            new_uuid="$("$XRAY_BIN" uuid)"
-            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u, flow: "xtls-rprx-vision"}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
-            reload_xray_service || return 1
-            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=tcp#${display_name}"
-            name="${display_name}"
-            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-vision" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,uri:$uri}')" ;;
-        vless-reality-grpc)
-            new_uuid="$("$XRAY_BIN" uuid)"
-            jq --arg t "$base_tag" --arg u "$new_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) += [{id: $u}]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
-            reload_xray_service || return 1
-            uri="vless://${new_uuid}@$(format_uri_host "$server"):${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pbk}&sid=${sid}&type=grpc&serviceName=${service_name}#${display_name}"
-            name="${display_name}"
-            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "vless-grpc" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg sni "$sni" --arg pbk "$pbk" --arg sid "$sid" --arg sn "$service_name" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,sni:$sni,pbk:$pbk,sid:$sid,service_name:$sn,uri:$uri}')" ;;
-        hy2-in)
-            new_password="$(openssl rand -base64 18 | tr -dc 'a-zA-Z0-9')"
-            jq --arg t "$base_tag" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
-            reload_sb_service || return 1
-            ports_clash="$(echo "$base_info" | jq -r '.ports // empty')"; mport=""; [[ -n "$ports_clash" ]] && mport="&mport=${ports_clash}"
-            uri="hysteria2://${new_password}@$(format_uri_host "$server"):${port}?insecure=1&sni=${sni}${mport}#${display_name}"
-            name="${display_name}"
-            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "hysteria2" --arg server "$server" --argjson port "$port" --arg ports "$ports_clash" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,ports:$ports,password:$pwd,sni:$sni,uri:$uri}')" ;;
-        tuic-in)
-            new_uuid="$(cat /proc/sys/kernel/random/uuid)"; new_password="$(openssl rand -base64 16 | tr -dc 'a-zA-Z0-9')"
-            jq --arg t "$base_tag" --arg u "$new_uuid" --arg p "$new_password" '(.inbounds[] | select(.tag == $t) | .users) += [{uuid:$u,password:$p}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
-            reload_sb_service || return 1
-            uri="tuic://${new_uuid}:${new_password}@$(format_uri_host "$server"):${port}?congestion_control=bbr&alpn=h3&sni=${sni}&allow_insecure=1#${display_name}"
-            name="${display_name}"
-            meta_json="$(jq -n --arg tag "$new_tag" --arg name "$name" --arg type "tuic" --arg server "$server" --argjson port "$port" --arg uuid "$new_uuid" --arg pwd "$new_password" --arg sni "$sni" --arg uri "$uri" '{tag:$tag,name:$name,type:$type,server:$server,port:$port,uuid:$uuid,password:$pwd,sni:$sni,uri:$uri}')" ;;
-    esac
-
-    meta_json="$(printf '%s' "$meta_json" | jq --arg b "$base_tag" --arg n "$display_name" --arg su "$sub_uuid" '. + {base_tag:$b,user_label:$n,sub_uuid:$su} | .name=$n')"
-    save_node_json "$new_tag" "$meta_json"
-    ok "已添加用户：${display_name}"
+    local bt added=0
+    for bt in "${base_tags[@]}"; do
+        add_user_to_protocol "$bt" "$display_name" "$sub_uuid" && added=$((added+1))
+    done
+    (( added > 0 )) || { warn "没有成功添加任何协议"; return 1; }
+    reload_xray_service || true
+    reload_sb_service || true
+    rebuild_subscription
+    ok "已添加用户：${display_name}（${added} 个协议）"
     echo -e "订阅 UUID：${GREEN}${sub_uuid}${NC}"
-    echo "该 UUID 用于订阅链接访问，不是 VLESS/TUIC 节点认证 UUID。"
+    echo "该 UUID 用于订阅链接访问，不是节点认证 UUID。"
     print_all_sub_links
 }
 
@@ -1406,12 +1428,12 @@ delete_node() {
         user_uuid="$(jq -r --arg k "$del_tag" '.[$k].uuid // empty' "$NODES_JSON")"
         user_password="$(jq -r --arg k "$del_tag" '.[$k].password // empty' "$NODES_JSON")"
         case "$node_type" in
-            vless-vision|vless-grpc)
+            vless-vision|vless-grpc|vless-xhttp)
                 if [[ -s "$XRAY_CONF" && -n "$user_uuid" ]]; then
                     jq --arg t "$base_tag" --arg u "$user_uuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) |= map(select(.id != $u))' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
                     reload_xray_service || return 1
                 fi ;;
-            hysteria2)
+            hysteria2|anytls)
                 if [[ -s "$SB_CONF" && -n "$user_password" ]]; then
                     jq --arg t "$base_tag" --arg p "$user_password" '(.inbounds[] | select(.tag == $t) | .users) |= map(select(.password != $p))' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
                     reload_sb_service || return 1
