@@ -311,6 +311,7 @@ def build_clash_proxy(n):
             "    client-fingerprint: chrome",
             "    xhttp-opts:",
             f"      path: {q(n.get('path','/'))}",
+            f"      host: {q(n['sni'])}",
             "      mode: auto",
         ]
     elif t == "anytls":
@@ -780,6 +781,9 @@ rebuild_subscription() {
 
 print_all_sub_links() {
     ensure_sub_meta
+    # 删除 Argo/订阅域名后，配置文件里已无对应行，但当前进程的旧变量不会被
+    # source 自动清掉；先 unset 再读，避免删完仍显示旧的 Argo 域名（无端口）。
+    unset ARGO_DOMAIN SUB_DOMAIN
     source "$SUB_META"
     local ip uri_ip sub_host base_url
     ip="$(get_public_ip)"
@@ -850,7 +854,11 @@ add_xray_xhttp_argo() {
     read -rp "请输入该 Public Hostname 域名（如 xhttp.example.com）: " domain
     domain="$(printf '%s' "$domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
     [[ -n "$domain" && "$domain" == *.* ]] || { warn "域名无效，已取消"; return 1; }
-    pick_port 20844; port="$PICKED_PORT"
+    # Argo 本地端口必须与 Cloudflare 后台 Public Hostname 的 Service 端口一致，
+    # 这里回车默认 20844（不要用 pick_port，它的回车是随机端口）。
+    read -rp "本地监听端口 [回车默认 20844，或输入指定端口]: " port
+    port="$(printf '%s' "$port" | tr -d '[:space:]')"
+    [[ -z "$port" ]] && port=20844
     valid_port "$port" || { warn "端口无效"; return 1; }
 
     local path uuid node_json meta_json uri
@@ -865,7 +873,7 @@ add_xray_xhttp_argo() {
     jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-xhttp-argo")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
     reload_xray_service || return 1
 
-    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&path=${path}&mode=auto#Xray-XHTTP-Argo"
+    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${path}&mode=auto#Xray-XHTTP-Argo"
     meta_json="$(jq -n --arg tag "vless-xhttp-argo" --arg name "Xray-XHTTP-Argo" --arg type "vless-xhttp-argo" \
       --arg server "$domain" --argjson port 443 --arg uuid "$uuid" --arg sni "$domain" \
       --arg path "$path" --arg uri "$uri" \
@@ -900,6 +908,7 @@ delete_argo() {
             systemctl daemon-reload
             ensure_sub_meta
             sed -i '/^ARGO_DOMAIN=/d' "$SUB_META"
+            unset ARGO_DOMAIN
             ok "Argo 固定隧道已删除，订阅恢复直连链接"
             print_all_sub_links
             ;;
