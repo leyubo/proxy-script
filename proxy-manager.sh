@@ -338,15 +338,6 @@ def build_clash_proxy(n):
             f"    sni: {q(n['sni'])}",
             "    skip-cert-verify: true",
         ]
-    elif t == "ss2022":
-        lines += [
-            "    type: ss",
-            f"    server: {q(n['server'])}",
-            f"    port: {int(n['port'])}",
-            f"    cipher: {q(n['cipher'])}",
-            f"    password: {q(n['password'])}",
-            "    udp: true",
-        ]
     return "\n".join(lines)
 
 def build_clash_yaml(node_list):
@@ -1272,38 +1263,6 @@ add_sb_tuic() {
     ok "sing-box-TUICv5 创建成功 (UDP ${port})"
 }
 
-add_sb_ss2022() {
-    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
-    init_sb_conf
-    local port password ip uri_ip listen_ip userinfo uri node_json meta_json
-    if [[ "${1:-}" == "auto" ]]; then port="${2:-21443}"
-    else pick_port 21443; port="$PICKED_PORT"; fi
-    valid_port "$port" || { warn "端口无效"; return 1; }
-    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
-
-    password="$(openssl rand -base64 32 | tr -d '[:space:]')"
-    listen_ip="$(get_listen_addr)"
-
-    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg pwd "$password" '{
-      type: "shadowsocks", tag: "ss2022-in", listen: $l, listen_port: $p,
-      method: "2022-blake3-aes-256-gcm", password: $pwd
-    }')"
-    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "ss2022-in")] + [$n])' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
-    open_firewall_port "$port" "tcp"
-    open_firewall_port "$port" "udp"
-    reload_sb_service || return 1
-
-    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
-    userinfo="$(printf '2022-blake3-aes-256-gcm:%s' "$password" | base64 -w 0)"
-    uri="ss://${userinfo}@${uri_ip}:${port}#sing-box-SS2022"
-    meta_json="$(jq -n --arg tag "ss2022-in" --arg name "sing-box-SS2022" --arg type "ss2022" \
-      --arg server "$ip" --argjson port "$port" --arg cipher "2022-blake3-aes-256-gcm" \
-      --arg pwd "$password" --arg uri "$uri" \
-      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, cipher:$cipher, password:$pwd, uri:$uri}')"
-    save_node_json "ss2022-in" "$meta_json"
-    ok "sing-box-SS2022 创建成功 (TCP+UDP ${port})"
-}
-
 # ====================== 多用户支持 ======================
 
 add_extra_user() {
@@ -1314,16 +1273,14 @@ add_extra_user() {
     echo "  2. VLESS gRPC Reality"
     echo "  3. Hysteria2"
     echo "  4. TUIC v5"
-    echo "  5. Shadowsocks 2022（当前版本暂不支持追加用户）"
     echo "  0. 返回"
-    read -rp "请选择协议编号 [0-5]: " proto_choice
+    read -rp "请选择协议编号 [0-4]: " proto_choice
     local base_tag=""
     case "$proto_choice" in
         1) base_tag="vless-reality-vision" ;;
         2) base_tag="vless-reality-grpc" ;;
         3) base_tag="hy2-in" ;;
         4) base_tag="tuic-in" ;;
-        5) warn "Shadowsocks 2022 当前为单密码模式，暂不支持追加用户"; return 1 ;;
         0|"") return 0 ;;
         *) warn "编号无效"; return 1 ;;
     esac
