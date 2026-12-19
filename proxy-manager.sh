@@ -373,7 +373,7 @@ global-client-fingerprint: chrome
 
 dns:
   enable: true
-  ipv6: true
+  ipv6: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   nameserver:
@@ -382,6 +382,10 @@ dns:
   proxy-server-nameserver:
     - 223.5.5.5
     - 119.29.29.29
+  nameserver-policy:
+    "+.513209.xyz":
+      - 223.5.5.5
+      - 119.29.29.29
   fallback:
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
