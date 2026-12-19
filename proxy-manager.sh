@@ -1281,9 +1281,9 @@ add_sb_hy2() {
     if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
     init_sb_conf
     ensure_self_signed_cert
-    local port hop_range="" password ip uri_ip uri listen_ip mport_param="" ports_clash="" hop_fmt="" node_json meta_json
+    local port hop_range="" hop_exclude="" password ip uri_ip uri listen_ip mport_param="" ports_clash="" hop_fmt="" node_json meta_json
     if [[ "${1:-}" == "auto" ]]; then
-        port="${2:-20443}"; hop_range="${3:-}"
+        port="${2:-20443}"; hop_range="${3:-}"; hop_exclude="${4:-}"
     else
         pick_port 20443; port="$PICKED_PORT"
         read -rp "端口跳跃范围 (如 25000:45000，直接回车跳过): " hop_range
@@ -1314,8 +1314,25 @@ add_sb_hy2() {
                 [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
             done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' || true)
         done
-        iptables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port"
-        ip6tables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$port" 2>/dev/null || true
+        # 跳跃段会劫走段内其他 UDP 节点（如 TUIC 随机端口落在段内），加规则时把这些端口挖掉
+        local hop_lo hop_hi seg_lo excl seg
+        hop_lo="${hop_fmt%%:*}"; hop_hi="${hop_fmt##*:}"; seg_lo="$hop_lo"
+        local -a hop_segments=()
+        while read -r excl; do
+            [[ "$excl" =~ ^[0-9]+$ ]] || continue
+            (( excl < seg_lo || excl > hop_hi )) && continue
+            if (( excl > seg_lo )); then
+                if (( excl - 1 > seg_lo )); then hop_segments+=("${seg_lo}:$((excl - 1))"); else hop_segments+=("$seg_lo"); fi
+            fi
+            seg_lo=$((excl + 1))
+        done < <({ printf '%s\n' "$hop_exclude"; [[ -s "$NODES_JSON" ]] && jq -r '.[] | select(.type == "tuic") | .port' "$NODES_JSON" 2>/dev/null; } | sort -n -u)
+        if (( seg_lo <= hop_hi )); then
+            if (( hop_hi > seg_lo )); then hop_segments+=("${seg_lo}:${hop_hi}"); else hop_segments+=("$seg_lo"); fi
+        fi
+        for seg in "${hop_segments[@]}"; do
+            iptables -t nat -A PREROUTING -p udp --dport "$seg" -j REDIRECT --to-ports "$port"
+            ip6tables -t nat -A PREROUTING -p udp --dport "$seg" -j REDIRECT --to-ports "$port" 2>/dev/null || true
+        done
         netfilter-persistent save >/dev/null 2>&1 || true
         mport_param="&mport=${ports_clash}"
         ok "端口跳跃已开启: UDP ${hop_fmt} -> ${port}"
@@ -1627,15 +1644,19 @@ deploy_all_protocols() {
             ;;
         *) ;;
     esac
-    read -rp "Hysteria2 端口跳跃范围 [回车默认开启 25000:45000，输入 0 关闭]: " hop_range
-    if [[ -z "$hop_range" ]]; then hop_range="25000:45000"; elif [[ "$hop_range" == "0" ]]; then hop_range=""; fi
+    read -rp "Hysteria2 端口跳跃范围 [回车随机范围，输入如 25000:45000 指定，输入 0 关闭]: " hop_range
+    if [[ -z "$hop_range" ]]; then
+        local hop_lo=$((20000 + RANDOM % 20000))
+        hop_range="${hop_lo}:$((hop_lo + 20000))"
+        info "随机跳跃范围: ${hop_range}"
+    elif [[ "$hop_range" == "0" ]]; then hop_range=""; fi
     info "开始一键部署全部 6 大主流协议..."
     install_or_update_xray || warn "Xray 安装失败，将跳过"
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
 
     export SKIP_UPDATE=1
     [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto "$p_vision" || true; add_xray_reality_grpc auto "$p_grpc" || true; add_xray_reality_xhttp auto "$p_xhttp" || true; }
-    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_anytls auto "$p_anytls" || true; }
+    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" "$p_tuic" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_anytls auto "$p_anytls" || true; }
     unset SKIP_UPDATE
 
     enable_bbr
@@ -1909,6 +1930,15 @@ main_menu() {
         echo -e " 10. Argo 固定隧道 / XHTTP 备用节点"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
+        if [[ -s "$NODES_JSON" ]]; then
+            local node_list
+            node_list="$(jq -r 'to_entries[] | select(.value.base_tag == null) | "  \(.value.name)  端口 \(.value.port)\(if .value.ports then "  跳跃 " + .value.ports else "" end)"' "$NODES_JSON" 2>/dev/null)"
+            if [[ -n "$node_list" ]]; then
+                echo -e "${GREEN}当前节点:${NC}"
+                echo "$node_list"
+                echo -e "${BLUE}========================================================${NC}"
+            fi
+        fi
         local choice=""
         read -rp "请选择操作 [0-10]: " choice || exit 0
         case "$choice" in
