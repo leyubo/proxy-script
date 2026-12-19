@@ -557,9 +557,10 @@ class SubHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args): return
 
 httpd = ThreadingHTTPServer(("0.0.0.0", port), SubHandler)
-context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-context.load_cert_chain(certfile=cert_file, keyfile=key_file)
-httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+if cert_file and cert_file != "none":
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certfile=cert_file, keyfile=key_file)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
 httpd.serve_forever()
 PYEOF
 }
@@ -798,8 +799,10 @@ print_all_sub_links() {
     uri_ip="$(format_uri_host "$sub_host")"
     if [[ -n "${ARGO_DOMAIN:-}" ]]; then
         base_url="https://${ARGO_DOMAIN}"
-    else
+    elif [[ -n "${SUB_DOMAIN:-}" ]]; then
         base_url="https://${uri_ip}:${SUB_PORT}"
+    else
+        base_url="http://${uri_ip}:${SUB_PORT}"
     fi
 
     echo -e "\n${GREEN}========================================================${NC}"
@@ -810,7 +813,7 @@ print_all_sub_links() {
     elif [[ -n "${SUB_DOMAIN:-}" ]]; then
         echo -e "${GREEN}提示：当前使用域名 HTTPS 受信任证书。${NC}\n"
     else
-        echo -e "${YELLOW}提示：当前使用 IP 自签名证书，客户端可能需要启用“允许不安全证书”；建议绑定域名并申请受信任证书。${NC}\n"
+        echo -e "${YELLOW}提示：当前使用 IP HTTP 订阅（明文），链接不要泄露；有域名可绑定域名走 HTTPS。${NC}\n"
     fi
     echo -e "${BLUE}[聚合 - Clash Verge Rev / Mihomo]${NC}"
     echo -e "${YELLOW}${base_url}/${ADMIN_SUB_UUID}/clash.yaml${NC}\n"
@@ -1078,17 +1081,17 @@ setup_sub_service() {
     local cert_file="${CERT_DIR}/self.crt" key_file="${CERT_DIR}/self.key"
     local sub_domain="${SUB_DOMAIN:-}" email="" py_bin
     local domain_input=""
-    read -rp "订阅域名 [${SUB_DOMAIN:-直接回车使用 IP 自签名证书}]: " domain_input
+    read -rp "订阅域名 [有域名填写域名，没有域名直接回车用 IP 订阅]: " domain_input
     sub_domain="${domain_input:-${SUB_DOMAIN:-}}"
     sub_domain="$(printf '%s' "$sub_domain" | tr -d '[:space:]')"
     if [[ -n "$sub_domain" ]]; then
         if [[ ! "$sub_domain" =~ ^([A-Za-z0-9-]+\.)+[A-Za-z]{2,}$ ]]; then
-            warn "域名格式不正确，改用 IP 自签名证书"
+            warn "域名格式不正确，改用 IP 订阅"
             sub_domain=""
         else
             read -rp "证书联系邮箱（用于 Let's Encrypt）: " email
             if [[ ! "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; then
-                warn "邮箱格式不正确，改用 IP 自签名证书"
+                warn "邮箱格式不正确，改用 IP 订阅"
                 sub_domain=""
             else
                 if ! command -v certbot >/dev/null 2>&1; then
@@ -1107,7 +1110,7 @@ setup_sub_service() {
                     chmod 755 /etc/letsencrypt/renewal-hooks/deploy/restart-proxy-sub
                     ok "已取得受信任的 HTTPS 证书：${sub_domain}"
                 else
-                    warn "Let's Encrypt 证书申请失败，请检查 DNS、80 端口和安全组；本次回退到自签名证书"
+                    warn "Let's Encrypt 证书申请失败，请检查 DNS、80 端口和安全组；本次回退到 IP 订阅"
                     sub_domain=""
                 fi
             fi
@@ -1115,9 +1118,8 @@ setup_sub_service() {
     fi
     if [[ -z "$sub_domain" ]]; then
         sed -i '/^SUB_DOMAIN=/d' "$SUB_META"
-        ensure_self_signed_cert
-        cert_file="${CERT_DIR}/self.crt"
-        key_file="${CERT_DIR}/self.key"
+        cert_file="none"
+        key_file="none"
     fi
     rebuild_subscription
     source "$SUB_META"
