@@ -385,11 +385,11 @@ proxies:
 {proxy_blocks}
 
 proxy-groups:
-  - name: "节点选择"
+  - name: "手动选择"
     type: select
     proxies:
       - "自动选择"
-      - "故障转移"
+      - "负载均衡"
 {name_lines}
       - DIRECT
 
@@ -402,10 +402,12 @@ proxy-groups:
     proxies:
 {name_lines}
 
-  - name: "故障转移"
-    type: fallback
+  - name: "负载均衡"
+    type: load-balance
+    strategy: consistent-hashing
     url: http://www.gstatic.com/generate_204
     interval: 300
+    lazy: true
     proxies:
 {name_lines}
 
@@ -414,7 +416,7 @@ proxy-groups:
     proxies:
       - REJECT
       - DIRECT
-      - "节点选择"
+      - "手动选择"
 
 rules:
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
@@ -427,17 +429,17 @@ rules:
   - IP-CIDR6,::1/128,DIRECT,no-resolve
   - GEOSITE,private,DIRECT
   - GEOSITE,category-ads-all,广告拦截
-  - DOMAIN-SUFFIX,browserleaks.com,节点选择
+  - DOMAIN-SUFFIX,browserleaks.com,手动选择
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve
-  - GEOSITE,google,节点选择
-  - GEOSITE,youtube,节点选择
-  - GEOSITE,telegram,节点选择
-  - GEOSITE,twitter,节点选择
-  - GEOSITE,openai,节点选择
-  - GEOSITE,netflix,节点选择
-  - GEOSITE,github,节点选择
-  - MATCH,节点选择
+  - GEOSITE,google,手动选择
+  - GEOSITE,youtube,手动选择
+  - GEOSITE,telegram,手动选择
+  - GEOSITE,twitter,手动选择
+  - GEOSITE,openai,手动选择
+  - GEOSITE,netflix,手动选择
+  - GEOSITE,github,手动选择
+  - MATCH,手动选择
 """
 
 all_uris = "\n".join(n["uri"] for n in nodes if n.get("uri"))
@@ -1470,37 +1472,36 @@ delete_node() {
 }
 
 deploy_all_protocols() {
-    local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_xhttp=20843 p_hy2=20443 p_tuic=20883 p_ss=21443 p_anytls=21483
+    local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_xhttp=20843 p_hy2=20443 p_tuic=20883 p_anytls=21483
     echo -e "\n${BLUE}--- 协议端口设置 ---${NC}"
-    echo "  1. 使用默认端口 (443/8443/20843/20443/20883/21443/21483)"
+    echo "  1. 使用默认端口 (443/8443/20843/20443/20883/21483)"
     echo "  2. 全部随机端口"
     echo "  3. 逐个输入端口（回车随机，或输入指定端口）"
     read -rp "请选择 [1-3，默认 1]: " port_mode
     case "$port_mode" in
         2)
             p_vision="$(random_free_port)"; p_grpc="$(random_free_port)"; p_xhttp="$(random_free_port)"
-            p_hy2="$(random_free_port)"; p_tuic="$(random_free_port)"; p_ss="$(random_free_port)"; p_anytls="$(random_free_port)"
-            info "随机端口: Vision=${p_vision} gRPC=${p_grpc} XHTTP=${p_xhttp} Hy2=${p_hy2} TUIC=${p_tuic} SS2022=${p_ss} AnyTLS=${p_anytls}"
+            p_hy2="$(random_free_port)"; p_tuic="$(random_free_port)"; p_anytls="$(random_free_port)"
+            info "随机端口: Vision=${p_vision} gRPC=${p_grpc} XHTTP=${p_xhttp} Hy2=${p_hy2} TUIC=${p_tuic} AnyTLS=${p_anytls}"
             ;;
         3)
             echo "VLESS Vision:"; pick_port 443; p_vision="$PICKED_PORT"
             echo "VLESS gRPC:"; pick_port 8443; p_grpc="$PICKED_PORT"
             echo "Hysteria2:"; pick_port 20443; p_hy2="$PICKED_PORT"
             echo "TUIC v5:"; pick_port 20883; p_tuic="$PICKED_PORT"
-            echo "Shadowsocks 2022:"; pick_port 21443; p_ss="$PICKED_PORT"
             echo "VLESS XHTTP:"; pick_port 20843; p_xhttp="$PICKED_PORT"
             echo "AnyTLS:"; pick_port 21483; p_anytls="$PICKED_PORT"
             ;;
         *) ;;
     esac
     read -rp "是否为 Hysteria2 开启端口跳跃? 如 25000:45000 (直接回车跳过): " hop_range
-    info "开始一键部署全部 7 大主流协议..."
+    info "开始一键部署全部 6 大主流协议..."
     install_or_update_xray || warn "Xray 安装失败，将跳过"
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
 
     export SKIP_UPDATE=1
     [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto "$p_vision" || true; add_xray_reality_grpc auto "$p_grpc" || true; add_xray_reality_xhttp auto "$p_xhttp" || true; }
-    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_ss2022 auto "$p_ss" || true; add_sb_anytls auto "$p_anytls" || true; }
+    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_anytls auto "$p_anytls" || true; }
     unset SKIP_UPDATE
 
     enable_bbr
@@ -1670,7 +1671,7 @@ main_menu() {
         echo -e "${BLUE}========================================================${NC}"
         echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)"
         echo -e "${BLUE}========================================================${NC}"
-        echo -e "  1. [一键] 部署 7 种协议 + 生成订阅（个人使用也可只选一种）"
+        echo -e "  1. [一键] 部署 6 种协议 + 生成订阅（个人使用也可只选一种）"
         echo -e "  2. 查看订阅链接 (HTTPS)"
         echo -e "  3. 服务端分流管理 (屏蔽域名 / WARP)"
         echo -e "  4. [可选] 添加额外用户（多人共用服务器时使用）"
