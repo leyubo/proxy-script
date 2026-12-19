@@ -1644,12 +1644,8 @@ deploy_all_protocols() {
             ;;
         *) ;;
     esac
-    read -rp "Hysteria2 端口跳跃范围 [回车随机范围，输入如 25000:45000 指定，输入 0 关闭]: " hop_range
-    if [[ -z "$hop_range" ]]; then
-        local hop_lo=$((20000 + RANDOM % 20000))
-        hop_range="${hop_lo}:$((hop_lo + 20000))"
-        info "随机跳跃范围: ${hop_range}"
-    elif [[ "$hop_range" == "0" ]]; then hop_range=""; fi
+    read -rp "Hysteria2 端口跳跃范围 [回车不开启跳跃，Hy2 端口按上面端口模式；需要跳跃时输入范围如 25000:45000]: " hop_range
+    if [[ "$hop_range" == "0" ]]; then hop_range=""; fi
     info "开始一键部署全部 6 大主流协议..."
     install_or_update_xray || warn "Xray 安装失败，将跳过"
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
