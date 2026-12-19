@@ -803,15 +803,18 @@ print_all_sub_links() {
                 echo -e "  * ${GREEN}${name}${NC} (${tag}):"
                 echo -e "    v2Ray: ${YELLOW}${base_url}/${ADMIN_SUB_UUID}/single/${tag}.txt${NC}"
                 echo -e "    Clash: ${YELLOW}${base_url}/${ADMIN_SUB_UUID}/single/${tag}.yaml${NC}"
-                local sub_uuid user_label
-                sub_uuid="$(jq -r --arg k "$tag" '.[$k].sub_uuid // empty' "$NODES_JSON")"
-                user_label="$(jq -r --arg k "$tag" '.[$k].user_label // empty' "$NODES_JSON")"
-                if [[ -n "$sub_uuid" && -n "$user_label" ]]; then
-                    echo -e "    ${GREEN}个人 UUID 订阅（${user_label}）:${NC}"
-                    echo -e "    v2Ray: ${YELLOW}${base_url}/${sub_uuid}/v2ray.txt${NC}"
-                    echo -e "    Clash: ${YELLOW}${base_url}/${sub_uuid}/clash.yaml${NC}"
-                fi
             done <<< "$tags"
+            local user_list uname2 usub
+            user_list="$(jq -r '[.[] | select(.user_label and .sub_uuid) | {label:.user_label, uuid:.sub_uuid}] | unique_by(.uuid)[] | "\(.label)\t\(.uuid)"' "$NODES_JSON" 2>/dev/null)"
+            if [[ -n "$user_list" ]]; then
+                echo -e "${BLUE}[各用户个人订阅]${NC}"
+                while IFS=$'\t' read -r uname2 usub; do
+                    [[ -z "$uname2" ]] && continue
+                    echo -e "  * ${GREEN}${uname2}${NC}:"
+                    echo -e "    v2Ray: ${YELLOW}${base_url}/${usub}/v2ray.txt${NC}"
+                    echo -e "    Clash: ${YELLOW}${base_url}/${usub}/clash.yaml${NC}"
+                done <<< "$user_list"
+            fi
             echo ""
         fi
     fi
