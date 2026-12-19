@@ -746,23 +746,30 @@ rebuild_subscription() {
 print_all_sub_links() {
     ensure_sub_meta
     source "$SUB_META"
-    local ip uri_ip sub_host
+    local ip uri_ip sub_host base_url
     ip="$(get_public_ip)"
     sub_host="${SUB_DOMAIN:-$ip}"
     uri_ip="$(format_uri_host "$sub_host")"
+    if [[ -n "${ARGO_DOMAIN:-}" ]]; then
+        base_url="https://${ARGO_DOMAIN}"
+    else
+        base_url="https://${uri_ip}:${SUB_PORT}"
+    fi
 
     echo -e "\n${GREEN}========================================================${NC}"
     echo -e "${GREEN}   HTTPS 订阅链接汇总（请保存，不要泄露 Token）${NC}"
     echo -e "${GREEN}========================================================${NC}"
-    if [[ -n "${SUB_DOMAIN:-}" ]]; then
+    if [[ -n "${ARGO_DOMAIN:-}" ]]; then
+        echo -e "${GREEN}提示：当前使用 Argo 固定隧道域名，受信任证书，无需放行订阅端口。${NC}\n"
+    elif [[ -n "${SUB_DOMAIN:-}" ]]; then
         echo -e "${GREEN}提示：当前使用域名 HTTPS 受信任证书。${NC}\n"
     else
         echo -e "${YELLOW}提示：当前使用 IP 自签名证书，客户端可能需要启用“允许不安全证书”；建议绑定域名并申请受信任证书。${NC}\n"
     fi
     echo -e "${BLUE}[聚合 - Clash Verge Rev / Mihomo]${NC}"
-    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/clash.yaml${NC}\n"
+    echo -e "${YELLOW}${base_url}/${ADMIN_SUB_UUID}/clash.yaml${NC}\n"
     echo -e "${BLUE}[聚合 - v2rayN / v2rayNG / Shadowrocket]${NC}"
-    echo -e "${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/v2ray.txt${NC}\n"
+    echo -e "${YELLOW}${base_url}/${ADMIN_SUB_UUID}/v2ray.txt${NC}\n"
 
     if [[ -s "$NODES_JSON" ]]; then
         local tags
@@ -774,21 +781,92 @@ print_all_sub_links() {
                 local name
                 name="$(jq -r --arg k "$tag" '.[$k].name' "$NODES_JSON")"
                 echo -e "  * ${GREEN}${name}${NC} (${tag}):"
-                echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/single/${tag}.txt${NC}"
-                echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${ADMIN_SUB_UUID}/single/${tag}.yaml${NC}"
+                echo -e "    v2Ray: ${YELLOW}${base_url}/${ADMIN_SUB_UUID}/single/${tag}.txt${NC}"
+                echo -e "    Clash: ${YELLOW}${base_url}/${ADMIN_SUB_UUID}/single/${tag}.yaml${NC}"
                 local sub_uuid user_label
                 sub_uuid="$(jq -r --arg k "$tag" '.[$k].sub_uuid // empty' "$NODES_JSON")"
                 user_label="$(jq -r --arg k "$tag" '.[$k].user_label // empty' "$NODES_JSON")"
                 if [[ -n "$sub_uuid" && -n "$user_label" ]]; then
                     echo -e "    ${GREEN}个人 UUID 订阅（${user_label}）:${NC}"
-                    echo -e "    v2Ray: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${sub_uuid}/v2ray.txt${NC}"
-                    echo -e "    Clash: ${YELLOW}https://${uri_ip}:${SUB_PORT}/${sub_uuid}/clash.yaml${NC}"
+                    echo -e "    v2Ray: ${YELLOW}${base_url}/${sub_uuid}/v2ray.txt${NC}"
+                    echo -e "    Clash: ${YELLOW}${base_url}/${sub_uuid}/clash.yaml${NC}"
                 fi
             done <<< "$tags"
             echo ""
         fi
     fi
     echo -e "${YELLOW}[提醒] 请放行安全组: TCP ${SUB_PORT}（订阅）以及各协议端口${NC}\n"
+}
+
+# Argo 固定隧道（Cloudflare Tunnel）：订阅链接走自有域名 + 受信任证书。
+# 前置条件：域名已托管到 Cloudflare；在 Cloudflare 后台 Zero Trust -> Networks -> Tunnels
+# 创建隧道，Public Hostname 填子域名，Service 填 https://localhost:<订阅端口> 并开启 No TLS Verify，
+# 复制隧道 Token 后运行本项。
+setup_argo_tunnel() {
+    ensure_sub_meta
+    source "$SUB_META"
+    echo -e "\n${BLUE}--- Argo 固定隧道 (Cloudflare Tunnel) ---${NC}"
+    echo "前置条件：域名已托管到 Cloudflare，后台已创建隧道，"
+    echo "Public Hostname 的 Service 填 https://localhost:${SUB_PORT} 并开启 No TLS Verify。"
+    local argo_domain="" argo_token=""
+    read -rp "请输入隧道绑定的域名（如 sub.example.com）: " argo_domain
+    argo_domain="$(printf '%s' "$argo_domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
+    if [[ -z "$argo_domain" || "$argo_domain" != *.* ]]; then
+        warn "域名无效，已取消。"
+        return 1
+    fi
+    read -rp "请输入 Cloudflare 隧道 Token: " argo_token
+    argo_token="$(printf '%s' "$argo_token" | tr -d '[:space:]')"
+    if [[ -z "$argo_token" ]]; then
+        warn "Token 为空，已取消。"
+        return 1
+    fi
+
+    if ! command -v cloudflared >/dev/null 2>&1; then
+        info "正在安装 cloudflared..."
+        local arch cf_url
+        case "$(uname -m)" in
+            x86_64|amd64) arch="amd64" ;;
+            aarch64|arm64) arch="arm64" ;;
+            *) warn "不支持的架构: $(uname -m)"; return 1 ;;
+        esac
+        cf_url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch}"
+        if ! curl -fsSL --retry 3 -o /usr/local/bin/cloudflared "$cf_url"; then
+            warn "cloudflared 下载失败，请检查网络。"
+            return 1
+        fi
+        chmod +x /usr/local/bin/cloudflared
+    fi
+
+    printf '%s' "$argo_token" > "${WORK_DIR}/argo.token"
+    chmod 600 "${WORK_DIR}/argo.token"
+    cat > /etc/systemd/system/proxy-argo.service <<EOF
+[Unit]
+Description=Cloudflare Tunnel (Proxy Manager Argo)
+After=network-online.target proxy-sub.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c '/usr/local/bin/cloudflared tunnel --no-autoupdate run --token "$(cat ${WORK_DIR}/argo.token)"'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now proxy-argo >/dev/null 2>&1 || systemctl restart proxy-argo
+    sleep 3
+    if ! systemctl is-active --quiet proxy-argo; then
+        warn "Argo 隧道服务启动失败，请检查 Token。日志: journalctl -u proxy-argo -n 30"
+        return 1
+    fi
+
+    sed -i '/^ARGO_DOMAIN=/d' "$SUB_META"
+    printf 'ARGO_DOMAIN=%s\n' "$argo_domain" >> "$SUB_META"
+    ok "Argo 固定隧道已启动，订阅链接已切换为域名版："
+    print_all_sub_links
 }
 
 # 只查看现有订阅：不重新询问端口、管理员 UUID、域名或邮箱，也不修改订阅配置。
@@ -1492,10 +1570,11 @@ main_menu() {
         echo -e "  7. 开启 BBR / 开启每日自动更新"
         echo -e "  8. 卸载脚本 / 代理服务"
         echo -e "  9. 仅更新管理脚本（保留节点和配置）"
+        echo -e " 10. Argo 固定隧道 (Cloudflare Tunnel 域名订阅)"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local choice=""
-        read -rp "请选择操作 [0-9]: " choice || exit 0
+        read -rp "请选择操作 [0-10]: " choice || exit 0
         case "$choice" in
             1) deploy_all_protocols; pause_back ;;
             2) view_subscription_links; pause_back ;;
@@ -1506,8 +1585,9 @@ main_menu() {
             7) enable_bbr; setup_auto_update_cron; pause_back ;;
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
+            10) setup_argo_tunnel; pause_back ;;
             0) exit 0 ;;
-            *) warn "请输入 0-9"; sleep 1 ;;
+            *) warn "请输入 0-10"; sleep 1 ;;
         esac
     done
 }
