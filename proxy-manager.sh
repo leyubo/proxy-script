@@ -850,6 +850,13 @@ add_xray_xhttp_argo() {
     echo -e "\n${BLUE}--- XHTTP Argo 备用节点 ---${NC}"
     echo "前置条件：Cloudflare 隧道已建好，后台给隧道加一个 Public Hostname，"
     echo "Service 填 http://localhost:本地端口（下面输入的端口）。"
+    if ! systemctl is-active --quiet proxy-argo 2>/dev/null; then
+        warn "Argo 隧道服务（proxy-argo）未运行，XHTTP Argo 节点建好也连不通。"
+        echo "请先选菜单 10 -> 1 输入隧道 Token 启动服务，再回来添加本节点。"
+        local cont=""
+        read -rp "仍要继续添加？输入 y 继续，回车取消: " cont
+        [[ "$cont" == "y" || "$cont" == "Y" ]] || return 1
+    fi
     local domain="" port=""
     read -rp "请输入该 Public Hostname 域名（如 xhttp.example.com）: " domain
     domain="$(printf '%s' "$domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
@@ -917,21 +924,23 @@ delete_argo() {
     esac
 }
 
+# 只启动 cloudflared 隧道服务（输入 Token），不改订阅链接。
+# 订阅是否走隧道域名是另一件事，见 setup_argo_subscription_domain（菜单 10 -> 4）。
 setup_argo_tunnel() {
     ensure_sub_meta
-    source "$SUB_META"
-    echo -e "\n${BLUE}--- Argo 固定隧道 (Cloudflare Tunnel) ---${NC}"
-    echo "前置条件：域名已托管到 Cloudflare，后台已创建隧道，"
-    echo "Public Hostname 的 Service 填 https://localhost:${SUB_PORT} 并开启 No TLS Verify。"
-    local argo_domain="" argo_token=""
-    read -rp "请输入隧道绑定的域名（如 sub.example.com）: " argo_domain
-    argo_domain="$(printf '%s' "$argo_domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
-    if [[ -z "$argo_domain" || "$argo_domain" != *.* ]]; then
-        warn "域名无效，已取消。"
-        return 1
+    echo -e "\n${BLUE}--- Argo 隧道服务 (Cloudflare Tunnel) ---${NC}"
+    echo "前置条件：域名已托管到 Cloudflare，后台 Zero Trust 已创建隧道。"
+    echo "本项只启动隧道服务，不改变现有订阅链接（订阅仍用原域名+端口）。"
+    local argo_token=""
+    echo "Token 在 Cloudflare 后台隧道页面，形如 eyJ 开头的一长串；"
+    echo "也可以把后台给的整条命令粘贴进来（如 cloudflared.exe service install eyJ...），脚本会自动提取 Token。"
+    read -rp "请输入 Cloudflare 隧道 Token（或粘贴整条 install 命令）: " argo_token
+    # 接受整条 install 命令：提取其中 eyJ 开头的 Token；只粘 Token 时原样使用。
+    if [[ "$argo_token" =~ (eyJ[A-Za-z0-9._-]+) ]]; then
+        argo_token="${BASH_REMATCH[1]}"
+    else
+        argo_token="$(printf '%s' "$argo_token" | tr -d '[:space:]"'"'"'')"
     fi
-    read -rp "请输入 Cloudflare 隧道 Token: " argo_token
-    argo_token="$(printf '%s' "$argo_token" | tr -d '[:space:]')"
     if [[ -z "$argo_token" ]]; then
         warn "Token 为空，已取消。"
         return 1
@@ -978,9 +987,33 @@ EOF
         return 1
     fi
 
+    ok "Argo 隧道服务已启动（proxy-argo），订阅链接未改变。"
+    echo "下一步：在 Cloudflare 后台给隧道加 Public Hostname（Service 填 http://localhost:20844），"
+    echo "再选菜单 10 -> 2 添加 XHTTP Argo 备用节点。"
+}
+
+# 可选：让订阅链接也走隧道域名（与 XHTTP Argo 节点互相独立）。
+# 前置：隧道服务已启动（菜单 10 -> 1），且后台该 Public Hostname 的
+# Service 填 https://localhost:<订阅端口> 并开启 No TLS Verify。
+setup_argo_subscription_domain() {
+    ensure_sub_meta
+    source "$SUB_META"
+    echo -e "\n${BLUE}--- 订阅走 Argo 隧道域名 ---${NC}"
+    if ! systemctl is-active --quiet proxy-argo 2>/dev/null; then
+        warn "Argo 隧道服务未运行，请先选菜单 10 -> 1 输入 Token 启动服务。"
+        return 1
+    fi
+    echo "前置条件：后台该 Public Hostname 的 Service 填 https://localhost:${SUB_PORT} 并开启 No TLS Verify。"
+    local argo_domain=""
+    read -rp "请输入订阅隧道域名（如 sub.example.com）: " argo_domain
+    argo_domain="$(printf '%s' "$argo_domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
+    if [[ -z "$argo_domain" || "$argo_domain" != *.* ]]; then
+        warn "域名无效，已取消。"
+        return 1
+    fi
     sed -i '/^ARGO_DOMAIN=/d' "$SUB_META"
     printf 'ARGO_DOMAIN=%s\n' "$argo_domain" >> "$SUB_META"
-    ok "Argo 固定隧道已启动，订阅链接已切换为域名版："
+    ok "订阅链接已切换为 Argo 隧道域名版："
     print_all_sub_links
 }
 
@@ -1964,14 +1997,16 @@ main_menu() {
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
             10)
-                echo "1. 配置 Argo 固定隧道（订阅走域名）"
+                echo "1. 配置 Argo 隧道服务（输入 Token，不改订阅链接）"
                 echo "2. 添加 XHTTP Argo 备用节点"
-                echo "3. 删除 Argo（备用节点 / 固定隧道）"
-                read -rp "请选择 [1-3]: " argo_choice
+                echo "3. 删除 Argo（备用节点 / 隧道服务）"
+                echo "4. 订阅走 Argo 隧道域名（可选，与备用节点独立）"
+                read -rp "请选择 [1-4]: " argo_choice
                 case "$argo_choice" in
                     1) setup_argo_tunnel ;;
                     2) add_xray_xhttp_argo ;;
                     3) delete_argo ;;
+                    4) setup_argo_subscription_domain ;;
                     *) warn "编号无效" ;;
                 esac
                 pause_back ;;
