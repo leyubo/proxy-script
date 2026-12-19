@@ -1463,6 +1463,7 @@ deploy_all_protocols() {
 
     enable_bbr
     install_self_copy
+    setup_health_check_cron
     setup_sub_service
     ok "一键部署完成！以后输入 aa 打开菜单"
 }
@@ -1525,6 +1526,29 @@ setup_auto_update_cron() {
     ok "已设置每日 04:00 自动更新内核"
 }
 
+health_check() {
+    local svc
+    for svc in proxy-xray proxy-singbox proxy-sub; do
+        if systemctl list-unit-files "${svc}.service" >/dev/null 2>&1 && [[ -f "/etc/systemd/system/${svc}.service" ]]; then
+            if ! systemctl is-active --quiet "$svc"; then
+                echo "[$(date '+%F %T')] ${svc} 未运行，正在重启" >> "$LOG_FILE"
+                systemctl restart "$svc" >/dev/null 2>&1 || true
+            fi
+        fi
+    done
+}
+
+setup_health_check_cron() {
+    install_self_copy
+    systemctl enable --now cron >/dev/null 2>&1 || true
+    local cur_cron; cur_cron="$(crontab -l 2>/dev/null || true)"
+    {
+        printf '%s\n' "$cur_cron" | grep -v "proxy-mgr --health-check" || true
+        echo "*/5 * * * * ${SCRIPT_PATH} --health-check >/dev/null 2>&1"
+    } | crontab -
+    ok "已设置健康检查：每 5 分钟检查服务，异常自动重启"
+}
+
 uninstall_proxy_manager() {
     echo -e "\n${RED}========== 卸载 Proxy Manager ==========${NC}"
     echo "1. 卸载管理脚本及代理服务，保留配置、节点和证书数据"
@@ -1546,7 +1570,7 @@ uninstall_proxy_manager() {
 
     local current_cron
     current_cron="$(crontab -l 2>/dev/null || true)"
-    printf '%s\n' "$current_cron" | grep -vE 'proxy-mgr --auto-update|/usr/local/bin/proxy-mgr --auto-update' | crontab - 2>/dev/null || true
+    printf '%s\n' "$current_cron" | grep -vE 'proxy-mgr --(auto-update|health-check)' | crontab - 2>/dev/null || true
 
     [[ -L /usr/local/bin/aa && "$(readlink -f /usr/local/bin/aa 2>/dev/null)" == "$SCRIPT_PATH" ]] && rm -f /usr/local/bin/aa
     rm -f "$SCRIPT_PATH"
@@ -1616,6 +1640,11 @@ main_menu() {
         uninstall_proxy_manager
     fi
 
+    if [[ "${1:-}" == "--health-check" ]]; then
+        health_check
+        exit 0
+    fi
+
     if [[ "${1:-}" == "--auto-update" ]]; then
         install_or_update_xray || true
         install_or_update_singbox || true
@@ -1649,7 +1678,7 @@ main_menu() {
             4) add_extra_user; pause_back ;;
             5) delete_node; pause_back ;;
             6) install_or_update_xray || true; install_or_update_singbox || true; self_update || true; pause_back ;;
-            7) enable_bbr; setup_auto_update_cron; pause_back ;;
+            7) enable_bbr; setup_auto_update_cron; setup_health_check_cron; pause_back ;;
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
             10) setup_argo_tunnel; pause_back ;;
