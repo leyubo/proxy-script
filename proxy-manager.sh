@@ -1303,17 +1303,19 @@ add_sb_hy2() {
     jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "hy2-in")] + [$n])' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
     open_firewall_port "$port" "udp"
 
+    # 无论本次是否开启跳跃，都先清理历次部署残留的跳跃转发规则：
+    # 回车不开跳跃时若不清，旧规则仍会劫走落在旧段内的 Hy2/TUIC 随机端口。
+    local ipt old_rule
+    for ipt in iptables ip6tables; do
+        while read -r old_rule; do
+            [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
+        done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' || true)
+    done
+
     if [[ -n "$hop_range" && "$hop_range" =~ ^[0-9]+[:-][0-9]+$ ]]; then
         hop_fmt="${hop_range//-/:}"
         ports_clash="${hop_range//:/-}"
         open_firewall_port "$hop_fmt" "udp"
-        # 清理历次部署残留的跳跃转发规则（旧规则排在前面会劫持流量）
-        local ipt old_rule
-        for ipt in iptables ip6tables; do
-            while read -r old_rule; do
-                [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
-            done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' || true)
-        done
         # 跳跃段会劫走段内其他 UDP 节点（如 TUIC 随机端口落在段内），加规则时把这些端口挖掉
         local hop_lo hop_hi seg_lo excl seg
         hop_lo="${hop_fmt%%:*}"; hop_hi="${hop_fmt##*:}"; seg_lo="$hop_lo"
@@ -1336,6 +1338,9 @@ add_sb_hy2() {
         netfilter-persistent save >/dev/null 2>&1 || true
         mport_param="&mport=${ports_clash}"
         ok "端口跳跃已开启: UDP ${hop_fmt} -> ${port}"
+    else
+        # 本次不开跳跃：把上面清掉旧规则的结果持久化，避免重启后旧规则回来。
+        netfilter-persistent save >/dev/null 2>&1 || true
     fi
 
     reload_sb_service || return 1
