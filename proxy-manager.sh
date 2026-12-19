@@ -876,6 +876,38 @@ add_xray_xhttp_argo() {
     echo "请确认 Cloudflare 后台该 Public Hostname 的 Service 为 http://localhost:${port}"
 }
 
+delete_argo() {
+    echo "1. 删除 XHTTP Argo 备用节点"
+    echo "2. 删除 Argo 固定隧道（停服务、删 Token、订阅恢复直连链接）"
+    echo "0. 返回"
+    read -rp "请选择 [0-2]: " dc
+    case "$dc" in
+        1)
+            if [[ -s "$XRAY_CONF" ]]; then
+                jq '.inbounds = [.inbounds[] | select(.tag != "vless-xhttp-argo")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+                reload_xray_service || true
+            fi
+            [[ -s "$NODES_JSON" ]] && jq 'del(.["vless-xhttp-argo"])' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
+            rebuild_subscription
+            ok "XHTTP Argo 备用节点已删除"
+            ;;
+        2)
+            local confirm=""
+            read -rp "确认删除 Argo 固定隧道？输入 y 确认: " confirm
+            [[ "$confirm" == "y" || "$confirm" == "Y" ]] || { info "已取消"; return 0; }
+            systemctl disable --now proxy-argo >/dev/null 2>&1 || true
+            rm -f /etc/systemd/system/proxy-argo.service "${WORK_DIR}/argo.token"
+            systemctl daemon-reload
+            ensure_sub_meta
+            sed -i '/^ARGO_DOMAIN=/d' "$SUB_META"
+            ok "Argo 固定隧道已删除，订阅恢复直连链接"
+            print_all_sub_links
+            ;;
+        0|"") return 0 ;;
+        *) warn "编号无效" ;;
+    esac
+}
+
 setup_argo_tunnel() {
     ensure_sub_meta
     source "$SUB_META"
@@ -1883,10 +1915,12 @@ main_menu() {
             10)
                 echo "1. 配置 Argo 固定隧道（订阅走域名）"
                 echo "2. 添加 XHTTP Argo 备用节点"
-                read -rp "请选择 [1-2]: " argo_choice
+                echo "3. 删除 Argo（备用节点 / 固定隧道）"
+                read -rp "请选择 [1-3]: " argo_choice
                 case "$argo_choice" in
                     1) setup_argo_tunnel ;;
                     2) add_xray_xhttp_argo ;;
+                    3) delete_argo ;;
                     *) warn "编号无效" ;;
                 esac
                 pause_back ;;
