@@ -2000,16 +2000,14 @@ main_menu() {
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
             10)
-                echo "1. 配置 Argo 隧道服务（输入 Token，不改订阅链接）"
-                echo "2. 添加 XHTTP Argo 备用节点"
-                echo "3. 删除 Argo（备用节点 / 隧道服务）"
-                echo "4. 订阅走 Argo 隧道域名（可选，与备用节点独立）"
-                read -rp "请选择 [1-4]: " argo_choice
+                echo "1. 配置 Argo 隧道 + XHTTP 备用节点（输 Token 后建节点）"
+                echo "2. 删除 Argo（备用节点 / 隧道服务）"
+                echo "3. 订阅走 Argo 隧道域名（可选，与备用节点独立）"
+                read -rp "请选择 [1-3]: " argo_choice
                 case "$argo_choice" in
-                    1) setup_argo_tunnel ;;
-                    2) add_xray_xhttp_argo ;;
-                    3) delete_argo ;;
-                    4) setup_argo_subscription_domain ;;
+                    1) setup_argo_tunnel && add_xray_xhttp_argo ;;
+                    2) delete_argo ;;
+                    3) setup_argo_subscription_domain ;;
                     *) warn "编号无效" ;;
                 esac
                 pause_back ;;
