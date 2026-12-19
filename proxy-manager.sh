@@ -380,8 +380,8 @@ dns:
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
   proxy-server-nameserver:
-    - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
+    - 223.5.5.5
+    - 119.29.29.29
   fallback:
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
