@@ -1395,9 +1395,43 @@ delete_node() {
         printf '  %2d. %-28s %s\n' "$((i+1))" "$label" "[$tag]"
     done
     echo "  A. 删除全部协议节点（六个一起）"
+    echo "  U. 按用户名删除（该用户全部协议）"
     echo "  0. 返回"
     local choice del_tag confirm
-    read -rp "请选择编号 [0-${#tags[@]} / A]: " choice
+    read -rp "请选择编号 [0-${#tags[@]} / A / U]: " choice
+    if [[ "$choice" == "U" || "$choice" == "u" ]]; then
+        local -a users=()
+        mapfile -t users < <(jq -r '[.[] | .user_label // empty] | unique[]' "$NODES_JSON")
+        ((${#users[@]} > 0)) || { warn "没有额外用户"; return 0; }
+        echo -e "\n${BLUE}--- 选择要删除的用户 ---${NC}"
+        local ui
+        for ui in "${!users[@]}"; do printf '  %2d. %s\n' "$((ui+1))" "${users[$ui]}"; done
+        echo "  0. 返回"
+        local uchoice uname
+        read -rp "请选择用户编号 [0-${#users[@]}]: " uchoice
+        [[ "$uchoice" == "0" || -z "$uchoice" ]] && return 0
+        [[ "$uchoice" =~ ^[0-9]+$ ]] && (( uchoice >= 1 && uchoice <= ${#users[@]} )) || { warn "编号无效"; return 1; }
+        uname="${users[$((uchoice-1))]}"
+        read -rp "确认删除用户 [${uname}] 的全部协议节点？输入 y 确认: " confirm
+        [[ "$confirm" == "y" || "$confirm" == "Y" ]] || { info "已取消"; return 0; }
+        local utag ubase utype uuuid upwd
+        while IFS=$'\t' read -r utag ubase utype uuuid upwd; do
+            case "$utype" in
+                vless-vision|vless-grpc|vless-xhttp)
+                    [[ -s "$XRAY_CONF" && -n "$uuuid" ]] && jq --arg t "$ubase" --arg u "$uuuid" '(.inbounds[] | select(.tag == $t) | .settings.clients) |= map(select(.id != $u))' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" ;;
+                hysteria2|anytls)
+                    [[ -s "$SB_CONF" && -n "$upwd" ]] && jq --arg t "$ubase" --arg p "$upwd" '(.inbounds[] | select(.tag == $t) | .users) |= map(select(.password != $p))' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" ;;
+                tuic)
+                    [[ -s "$SB_CONF" && -n "$uuuid" ]] && jq --arg t "$ubase" --arg u "$uuuid" '(.inbounds[] | select(.tag == $t) | .users) |= map(select(.uuid != $u))' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" ;;
+            esac
+        done < <(jq -r --arg n "$uname" 'to_entries[] | select(.value.user_label == $n) | [.key, .value.base_tag, .value.type, (.value.uuid // ""), (.value.password // "")] | @tsv' "$NODES_JSON")
+        jq --arg n "$uname" 'with_entries(select(.value.user_label != $n))' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
+        reload_xray_service || true
+        reload_sb_service || true
+        rebuild_subscription
+        ok "用户 [${uname}] 的全部协议节点已删除"
+        return 0
+    fi
     [[ "$choice" == "0" || -z "$choice" ]] && return 0
     if [[ "$choice" == "A" || "$choice" == "a" ]]; then
         read -rp "确认删除全部协议节点及关联用户？输入 y 确认: " confirm
