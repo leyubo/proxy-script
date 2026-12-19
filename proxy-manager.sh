@@ -312,7 +312,7 @@ def build_clash_proxy(n):
             "    xhttp-opts:",
             f"      path: {q(n.get('path','/'))}",
             f"      host: {q(n['sni'])}",
-            "      mode: auto",
+            "      mode: packet-up",
         ]
     elif t == "anytls":
         lines += [
@@ -881,13 +881,13 @@ add_xray_xhttp_argo() {
     node_json="$(jq -n --argjson p "$port" --arg u "$uuid" --arg path "$path" '{
       tag: "vless-xhttp-argo", listen: "127.0.0.1", port: $p, protocol: "vless",
       settings: { clients: [{ id: $u }], decryption: "none" },
-      streamSettings: { network: "xhttp", security: "none", xhttpSettings: { path: $path, mode: "auto" } },
+      streamSettings: { network: "xhttp", security: "none", xhttpSettings: { path: $path, mode: "packet-up" } },
       sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
     }')"
     jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-xhttp-argo")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
     reload_xray_service || return 1
 
-    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${path}&mode=auto#Xray-XHTTP-Argo"
+    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${path}&mode=packet-up#Xray-XHTTP-Argo"
     meta_json="$(jq -n --arg tag "vless-xhttp-argo" --arg name "Xray-XHTTP-Argo" --arg type "vless-xhttp-argo" \
       --arg server "$domain" --argjson port 443 --arg uuid "$uuid" --arg sni "$domain" \
       --arg path "$path" --arg uri "$uri" \
