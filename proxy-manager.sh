@@ -69,12 +69,31 @@ install_self_copy() {
     if [[ -n "$current_file" && -f "$current_file" && "$current_file" != "$SCRIPT_PATH" ]]; then
         install -m 755 "$current_file" "$SCRIPT_PATH" 2>/dev/null || true
     fi
+    if [[ ! -s "$SCRIPT_PATH" ]]; then
+        # 用 bash <(curl ...) 运行时 $0 是进程替换管道，没有可复制的源文件，
+        # 旧版会跳过落盘、只留一个指向不存在文件的 aa 链接，退出菜单后 aa 就找不到。
+        # 这里直接从仓库下载一份落盘，保证 aa 退出后还能用。
+        local tmp_script=""
+        tmp_script="$(mktemp)"
+        if command -v curl >/dev/null 2>&1 \
+            && curl -fsSL --max-time 30 --retry 2 "$SCRIPT_URL" -o "$tmp_script" \
+            && [[ $(wc -c < "$tmp_script") -gt 20000 ]] && bash -n "$tmp_script"; then
+            install -m 755 "$tmp_script" "$SCRIPT_PATH" 2>/dev/null || true
+        else
+            warn "脚本未能落盘到 ${SCRIPT_PATH}，快捷命令 aa 本次无法设置；请改用下载后运行：curl -fsSL ${SCRIPT_URL} -o proxy-manager.sh && bash proxy-manager.sh"
+        fi
+        rm -f "$tmp_script"
+    fi
     setup_short_command
 }
 
 # 创建快捷入口：登录 VPS 后输入 aa 即可打开管理菜单。
 setup_short_command() {
     local aa_path="/usr/local/bin/aa"
+    if [[ ! -s "$SCRIPT_PATH" ]]; then
+        warn "脚本文件 ${SCRIPT_PATH} 不存在，未设置快捷命令 aa，避免留下失效链接。"
+        return 0
+    fi
     if [[ -e "$aa_path" || -L "$aa_path" ]]; then
         local existing_target=""
         existing_target="$(readlink -f "$aa_path" 2>/dev/null || true)"
@@ -85,7 +104,11 @@ setup_short_command() {
     fi
     ln -sfn "$SCRIPT_PATH" "$aa_path"
     chmod 755 "$SCRIPT_PATH" 2>/dev/null || true
-    ok "快捷命令已设置：aa"
+    if [[ -x "$aa_path" ]]; then
+        ok "快捷命令已设置：aa"
+    else
+        warn "快捷命令 aa 设置后仍不可执行，请检查 ${aa_path} 与 ${SCRIPT_PATH}。"
+    fi
 }
 
 install_deps() {
@@ -1822,6 +1845,7 @@ self_update() {
         if [[ -f "$SCRIPT_PATH" ]]; then cp -a "$SCRIPT_PATH" "${SCRIPT_PATH}.bak.$(date +%Y%m%d%H%M%S)"; fi
         install -m 755 "$tmp_script" "$SCRIPT_PATH"
         ok "脚本已更新；旧版本已备份"
+        setup_short_command
     else
         warn "脚本更新失败：下载文件过小或语法检查未通过，旧版本未改动"
         rm -f "$tmp_script"
