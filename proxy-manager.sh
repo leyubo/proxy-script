@@ -2008,6 +2008,25 @@ main_menu() {
         echo -e " 10. Argo 固定隧道 / XHTTP 备用节点"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
+        local xray_ver sb_ver xray_state sb_state os_name ipv4 ipv6
+        xray_ver="$("$XRAY_BIN" version 2>/dev/null | head -1 | awk '{print $2}')"
+        sb_ver="$("$SB_BIN" version 2>/dev/null | head -1 | awk '{print $3}')"
+        xray_state="$(systemctl is-active proxy-xray 2>/dev/null || echo 未运行)"
+        sb_state="$(systemctl is-active proxy-singbox 2>/dev/null || echo 未运行)"
+        os_name="$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-未知}")"
+        ipv4="$(get_public_ip)"
+        ipv6="$(curl -6 -fsS --max-time 3 https://api64.ipify.org 2>/dev/null || echo 无)"
+        local xray_latest sb_latest location
+        xray_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/XTLS/Xray-core/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
+        sb_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/SagerNet/sing-box/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
+        location="$(curl -fsS --max-time 3 'http://ip-api.com/json/?lang=zh-CN&fields=country,regionName,city' 2>/dev/null | jq -r '[.country,.regionName,.city] | map(select(. != "")) | join(" ")' 2>/dev/null)"
+        echo -e "  Xray: ${xray_ver:-未安装} (${xray_state})${xray_latest:+  最新: ${xray_latest}$([[ -n "$xray_ver" && "$xray_ver" != "$xray_latest" ]] && echo '  ← 有更新，菜单 6')}"
+        echo -e "  sing-box: ${sb_ver:-未安装} (${sb_state})${sb_latest:+  最新: ${sb_latest}$([[ -n "$sb_ver" && "$sb_ver" != "$sb_latest" ]] && echo '  ← 有更新，菜单 6')}"
+        echo -e "  系统: ${os_name}  位置: ${location}"
+        local bbr_state
+        bbr_state="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
+        echo -e "  IPv4: ${ipv4}  IPv6: ${ipv6}  BBR: $([[ "$bbr_state" == "bbr" ]] && echo 已开启 || echo 未开启)"
+        echo -e "${BLUE}========================================================${NC}"
         if [[ -s "$NODES_JSON" ]]; then
             local node_list
             node_list="$(jq -r 'to_entries[] | select(.value.base_tag == null) | "  \(.value.name)  端口 \(.value.port)\(if .value.ports then "  跳跃 " + .value.ports else "" end)"' "$NODES_JSON" 2>/dev/null)"
