@@ -304,15 +304,15 @@ def build_clash_proxy(n):
             f"    server: {q(n['server'])}",
             f"    port: {int(n['port'])}",
             f"    uuid: {q(n['uuid'])}",
-            "    network: xhttp",
+            "    network: ws",
             "    tls: true",
             "    udp: false",
             f"    servername: {q(n['sni'])}",
             "    client-fingerprint: chrome",
-            "    xhttp-opts:",
+            "    ws-opts:",
             f"      path: {q(n.get('path','/'))}",
-            f"      host: {q(n['sni'])}",
-            "      mode: packet-up",
+            "      headers:",
+            f"        Host: {q(n['sni'])}",
         ]
     elif t == "anytls":
         lines += [
@@ -881,20 +881,20 @@ add_xray_xhttp_argo() {
     node_json="$(jq -n --argjson p "$port" --arg u "$uuid" --arg path "$path" '{
       tag: "vless-xhttp-argo", listen: "127.0.0.1", port: $p, protocol: "vless",
       settings: { clients: [{ id: $u }], decryption: "none" },
-      streamSettings: { network: "xhttp", security: "none", xhttpSettings: { path: $path, mode: "packet-up" } },
+      streamSettings: { network: "ws", security: "none", wsSettings: { path: $path } },
       sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
     }')"
     jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-xhttp-argo")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
     reload_xray_service || return 1
 
-    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${path}&mode=packet-up#Xray-XHTTP-Argo"
-    meta_json="$(jq -n --arg tag "vless-xhttp-argo" --arg name "Xray-XHTTP-Argo" --arg type "vless-xhttp-argo" \
+    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=ws&host=${domain}&path=${path}#Xray-WS-Argo"
+    meta_json="$(jq -n --arg tag "vless-xhttp-argo" --arg name "Xray-WS-Argo" --arg type "vless-xhttp-argo" \
       --arg server "$domain" --argjson port 443 --arg uuid "$uuid" --arg sni "$domain" \
       --arg path "$path" --arg uri "$uri" \
       '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, path:$path, uri:$uri}')"
     save_node_json "vless-xhttp-argo" "$meta_json"
     rebuild_subscription
-    ok "Xray-XHTTP-Argo 备用节点已创建（本地端口 ${port}，域名 ${domain}）"
+    ok "Xray-WS-Argo 备用节点已创建（本地端口 ${port}，域名 ${domain}）"
     echo "请确认 Cloudflare 后台该 Public Hostname 的 Service 为 http://localhost:${port}"
 }
 
