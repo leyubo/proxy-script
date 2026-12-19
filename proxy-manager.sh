@@ -1484,40 +1484,30 @@ main_menu() {
         echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)"
         echo -e "${BLUE}========================================================${NC}"
         echo -e "  1. [一键] 部署 5 种协议 + 生成订阅（个人使用也可只选一种）"
-        echo -e "  2. [Xray]     VLESS + Vision + REALITY"
-        echo -e "  3. [Xray]     VLESS + gRPC + REALITY"
-        echo -e "  4. [sing-box] Hysteria2 (支持端口跳跃)"
-        echo -e "  5. [sing-box] TUIC v5"
-        echo -e "  6. [sing-box] Shadowsocks 2022"
-        echo -e "  7. 查看订阅链接 (HTTPS)"
-        echo -e "  8. 服务端分流管理 (屏蔽域名 / WARP)"
-        echo -e "  9. [可选] 添加额外用户（多人共用服务器时使用）"
-        echo -e " 10. 删除节点 / 用户（同步撤销用户凭据）"
-        echo -e " 11. 立即更新 Xray / sing-box 内核 & 脚本"
-        echo -e " 12. 开启 BBR / 开启每日自动更新"
-        echo -e " 13. 卸载脚本 / 代理服务"
-        echo -e " 14. 仅更新管理脚本（保留节点和配置）"
+        echo -e "  2. 查看订阅链接 (HTTPS)"
+        echo -e "  3. 服务端分流管理 (屏蔽域名 / WARP)"
+        echo -e "  4. [可选] 添加额外用户（多人共用服务器时使用）"
+        echo -e "  5. 删除节点 / 用户（同步撤销用户凭据）"
+        echo -e "  6. 立即更新 Xray / sing-box 内核 & 脚本"
+        echo -e "  7. 开启 BBR / 开启每日自动更新"
+        echo -e "  8. 卸载脚本 / 代理服务"
+        echo -e "  9. 仅更新管理脚本（保留节点和配置）"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local choice=""
-        read -rp "请选择操作 [0-14]: " choice || exit 0
+        read -rp "请选择操作 [0-9]: " choice || exit 0
         case "$choice" in
             1) deploy_all_protocols; pause_back ;;
-            2) add_xray_reality_vision && print_all_sub_links; pause_back ;;
-            3) add_xray_reality_grpc && print_all_sub_links; pause_back ;;
-            4) add_sb_hy2 && print_all_sub_links; pause_back ;;
-            5) add_sb_tuic && print_all_sub_links; pause_back ;;
-            6) add_sb_ss2022 && print_all_sub_links; pause_back ;;
-            7) view_subscription_links; pause_back ;;
-            8) add_domain_routing; pause_back ;;
-            9) add_extra_user; pause_back ;;
-            10) delete_node; pause_back ;;
-            11) install_or_update_xray || true; install_or_update_singbox || true; self_update || true; pause_back ;;
-            12) enable_bbr; setup_auto_update_cron; pause_back ;;
-            13) uninstall_proxy_manager ;;
-            14) self_update; pause_back ;;
+            2) view_subscription_links; pause_back ;;
+            3) add_domain_routing; pause_back ;;
+            4) add_extra_user; pause_back ;;
+            5) delete_node; pause_back ;;
+            6) install_or_update_xray || true; install_or_update_singbox || true; self_update || true; pause_back ;;
+            7) enable_bbr; setup_auto_update_cron; pause_back ;;
+            8) uninstall_proxy_manager ;;
+            9) self_update; pause_back ;;
             0) exit 0 ;;
-            *) warn "请输入 0-14"; sleep 1 ;;
+            *) warn "请输入 0-9"; sleep 1 ;;
         esac
     done
 }
