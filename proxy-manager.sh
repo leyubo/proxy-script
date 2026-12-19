@@ -1372,10 +1372,27 @@ delete_node() {
         label="$(jq -r --arg k "$tag" '.[$k].name // $k' "$NODES_JSON")"
         printf '  %2d. %-28s %s\n' "$((i+1))" "$label" "[$tag]"
     done
+    echo "  A. 删除全部协议节点（六个一起）"
     echo "  0. 返回"
     local choice del_tag confirm
-    read -rp "请选择编号 [0-${#tags[@]}]: " choice
+    read -rp "请选择编号 [0-${#tags[@]} / A]: " choice
     [[ "$choice" == "0" || -z "$choice" ]] && return 0
+    if [[ "$choice" == "A" || "$choice" == "a" ]]; then
+        read -rp "确认删除全部协议节点及关联用户？输入 y 确认: " confirm
+        [[ "$confirm" == "y" || "$confirm" == "Y" ]] || { info "已取消"; return 0; }
+        if [[ -s "$XRAY_CONF" ]]; then
+            jq '.inbounds = []' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+            reload_xray_service || true
+        fi
+        if [[ -s "$SB_CONF" ]]; then
+            jq '.inbounds = []' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+            reload_sb_service || true
+        fi
+        echo '{}' > "$NODES_JSON"
+        rebuild_subscription
+        ok "全部协议节点已删除"
+        return 0
+    fi
     [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#tags[@]} )) || { warn "编号无效"; return 1; }
     del_tag="${tags[$((choice-1))]}"
     label="$(jq -r --arg k "$del_tag" '.[$k].name // $k' "$NODES_JSON")"
@@ -1414,12 +1431,12 @@ delete_node() {
 
     child_tags="$(jq -r --arg b "$del_tag" 'to_entries[] | select(.value.base_tag == $b) | .key' "$NODES_JSON")"
     case "$del_tag" in
-        vless-reality-vision|vless-reality-grpc)
+        vless-reality-vision|vless-reality-grpc|vless-reality-xhttp)
             if [[ -s "$XRAY_CONF" ]]; then
                 jq --arg t "$del_tag" '.inbounds = [.inbounds[] | select(.tag != $t)]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
                 reload_xray_service || return 1
             fi ;;
-        hy2-in|tuic-in|ss2022-in)
+        hy2-in|tuic-in|anytls-in|ss2022-in)
             if [[ -s "$SB_CONF" ]]; then
                 jq --arg t "$del_tag" '.inbounds = [.inbounds[] | select(.tag != $t)]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
                 reload_sb_service || return 1
