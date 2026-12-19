@@ -281,6 +281,35 @@ def build_clash_proxy(n):
             "    grpc-opts:",
             f"      grpc-service-name: {q(n['service_name'])}",
         ]
+    elif t == "vless-xhttp":
+        lines += [
+            "    type: vless",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    uuid: {q(n['uuid'])}",
+            "    network: xhttp",
+            "    tls: true",
+            "    udp: false",
+            f"    servername: {q(n['sni'])}",
+            "    client-fingerprint: chrome",
+            "    reality-opts:",
+            f"      public-key: {q(n['pbk'])}",
+            f"      short-id: {q(n['sid'])}",
+            "      support-x25519mlkem768: true",
+            "    xhttp-opts:",
+            f"      path: {q(n.get('path','/'))}",
+            "      mode: auto",
+        ]
+    elif t == "anytls":
+        lines += [
+            "    type: anytls",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    password: {q(n['password'])}",
+            f"    sni: {q(n.get('sni','bing.com'))}",
+            "    skip-cert-verify: true",
+            "    udp: true",
+        ]
     elif t == "hysteria2":
         lines += [
             "    type: hysteria2",
@@ -1079,6 +1108,84 @@ add_xray_reality_grpc() {
     ok "Xray-gRPC-REALITY 创建成功 (TCP ${port})"
 }
 
+add_xray_reality_xhttp() {
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]]; then install_or_update_xray || return 1; fi
+    init_xray_conf
+    local port sni path uuid keys priv pub sid ip uri_ip uri listen_ip node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then
+        port="${2:-20843}"; sni="www.microsoft.com"
+    else
+        pick_port 20843; port="$PICKED_PORT"
+        read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
+    fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    path="/xhttp$(openssl rand -hex 3)"
+    uuid="$("$XRAY_BIN" uuid)"
+    keys="$("$XRAY_BIN" x25519)"
+    priv="$(printf '%s\n' "$keys" | awk '/[Pp]rivate/ {print $NF; exit}' | tr -d '[:space:]')"
+    pub="$(printf '%s\n' "$keys" | awk '/([Pp]ublic|[Pp]assword)/ {print $NF; exit}' | tr -d '[:space:]')"
+    [[ -z "$uuid" || -z "$priv" || -z "$pub" ]] && { warn "密钥生成失败"; return 1; }
+    sid="$(openssl rand -hex 8)"
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    listen_ip="0.0.0.0"; [[ "$ip" == *:* ]] && listen_ip="::"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg s "$sni" --arg pr "$priv" --arg sid "$sid" --arg path "$path" '{
+      tag: "vless-reality-xhttp", listen: $l, port: $p, protocol: "vless",
+      settings: { clients: [{ id: $u }], decryption: "none" },
+      streamSettings: {
+        network: "xhttp", security: "reality",
+        xhttpSettings: { path: $path, mode: "auto" },
+        realitySettings: { show: false, dest: ($s + ":443"), xver: 0, serverNames: [$s], privateKey: $pr, shortIds: [$sid], minClientVer: "1.8.0" }
+      },
+      sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-reality-xhttp")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+    open_firewall_port "$port" "tcp"
+    reload_xray_service || return 1
+
+    uri="vless://${uuid}@${uri_ip}:${port}?encryption=none&security=reality&sni=${sni}&fp=chrome&pbk=${pub}&sid=${sid}&type=xhttp&path=${path}&mode=auto#Xray-XHTTP-REALITY"
+    meta_json="$(jq -n --arg tag "vless-reality-xhttp" --arg name "Xray-XHTTP-REALITY" --arg type "vless-xhttp" \
+      --arg server "$ip" --argjson port "$port" --arg uuid "$uuid" --arg sni "$sni" \
+      --arg pbk "$pub" --arg sid "$sid" --arg path "$path" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, pbk:$pbk, sid:$sid, path:$path, uri:$uri}')"
+    save_node_json "vless-reality-xhttp" "$meta_json"
+    ok "Xray-XHTTP-REALITY 创建成功 (TCP ${port})"
+}
+
+add_sb_anytls() {
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
+    init_sb_conf
+    ensure_self_signed_cert
+    local port password ip uri_ip uri listen_ip node_json meta_json
+    if [[ "${1:-}" == "auto" ]]; then port="${2:-21483}"
+    else pick_port 21483; port="$PICKED_PORT"; fi
+    valid_port "$port" || { warn "端口无效"; return 1; }
+    check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
+
+    password="$(openssl rand -hex 16)"
+    listen_ip="$(get_listen_addr)"
+
+    node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg pwd "$password" --arg crt "${CERT_DIR}/self.crt" --arg key "${CERT_DIR}/self.key" '{
+      type: "anytls", tag: "anytls-in", listen: $l, listen_port: $p,
+      users: [{ password: $pwd }],
+      tls: { enabled: true, certificate_path: $crt, key_path: $key }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "anytls-in")] + [$n])' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
+    open_firewall_port "$port" "tcp"
+    reload_sb_service || return 1
+
+    ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
+    uri="anytls://${password}@${uri_ip}:${port}?insecure=1&sni=bing.com#sing-box-AnyTLS"
+    meta_json="$(jq -n --arg tag "anytls-in" --arg name "sing-box-AnyTLS" --arg type "anytls" \
+      --arg server "$ip" --argjson port "$port" --arg pwd "$password" \
+      --arg sni "bing.com" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, password:$pwd, sni:$sni, uri:$uri}')"
+    save_node_json "anytls-in" "$meta_json"
+    ok "sing-box-AnyTLS 创建成功 (TCP ${port})"
+}
+
 add_sb_hy2() {
     if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$SB_BIN" ]]; then install_or_update_singbox || return 1; fi
     init_sb_conf
@@ -1363,17 +1470,17 @@ delete_node() {
 }
 
 deploy_all_protocols() {
-    local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_hy2=20443 p_tuic=20883 p_ss=21443
+    local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_xhttp=20843 p_hy2=20443 p_tuic=20883 p_ss=21443 p_anytls=21483
     echo -e "\n${BLUE}--- 协议端口设置 ---${NC}"
-    echo "  1. 使用默认端口 (443/8443/20443/20883/21443)"
+    echo "  1. 使用默认端口 (443/8443/20843/20443/20883/21443/21483)"
     echo "  2. 全部随机端口"
     echo "  3. 逐个输入端口（回车随机，或输入指定端口）"
     read -rp "请选择 [1-3，默认 1]: " port_mode
     case "$port_mode" in
         2)
-            p_vision="$(random_free_port)"; p_grpc="$(random_free_port)"
-            p_hy2="$(random_free_port)"; p_tuic="$(random_free_port)"; p_ss="$(random_free_port)"
-            info "随机端口: Vision=${p_vision} gRPC=${p_grpc} Hy2=${p_hy2} TUIC=${p_tuic} SS2022=${p_ss}"
+            p_vision="$(random_free_port)"; p_grpc="$(random_free_port)"; p_xhttp="$(random_free_port)"
+            p_hy2="$(random_free_port)"; p_tuic="$(random_free_port)"; p_ss="$(random_free_port)"; p_anytls="$(random_free_port)"
+            info "随机端口: Vision=${p_vision} gRPC=${p_grpc} XHTTP=${p_xhttp} Hy2=${p_hy2} TUIC=${p_tuic} SS2022=${p_ss} AnyTLS=${p_anytls}"
             ;;
         3)
             echo "VLESS Vision:"; pick_port 443; p_vision="$PICKED_PORT"
@@ -1381,17 +1488,19 @@ deploy_all_protocols() {
             echo "Hysteria2:"; pick_port 20443; p_hy2="$PICKED_PORT"
             echo "TUIC v5:"; pick_port 20883; p_tuic="$PICKED_PORT"
             echo "Shadowsocks 2022:"; pick_port 21443; p_ss="$PICKED_PORT"
+            echo "VLESS XHTTP:"; pick_port 20843; p_xhttp="$PICKED_PORT"
+            echo "AnyTLS:"; pick_port 21483; p_anytls="$PICKED_PORT"
             ;;
         *) ;;
     esac
     read -rp "是否为 Hysteria2 开启端口跳跃? 如 25000:45000 (直接回车跳过): " hop_range
-    info "开始一键部署全部 5 大主流协议..."
+    info "开始一键部署全部 7 大主流协议..."
     install_or_update_xray || warn "Xray 安装失败，将跳过"
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
 
     export SKIP_UPDATE=1
-    [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto "$p_vision" || true; add_xray_reality_grpc auto "$p_grpc" || true; }
-    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_ss2022 auto "$p_ss" || true; }
+    [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto "$p_vision" || true; add_xray_reality_grpc auto "$p_grpc" || true; add_xray_reality_xhttp auto "$p_xhttp" || true; }
+    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_ss2022 auto "$p_ss" || true; add_sb_anytls auto "$p_anytls" || true; }
     unset SKIP_UPDATE
 
     enable_bbr
@@ -1561,7 +1670,7 @@ main_menu() {
         echo -e "${BLUE}========================================================${NC}"
         echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)"
         echo -e "${BLUE}========================================================${NC}"
-        echo -e "  1. [一键] 部署 5 种协议 + 生成订阅（个人使用也可只选一种）"
+        echo -e "  1. [一键] 部署 7 种协议 + 生成订阅（个人使用也可只选一种）"
         echo -e "  2. 查看订阅链接 (HTTPS)"
         echo -e "  3. 服务端分流管理 (屏蔽域名 / WARP)"
         echo -e "  4. [可选] 添加额外用户（多人共用服务器时使用）"
