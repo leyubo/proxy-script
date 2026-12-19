@@ -298,6 +298,21 @@ def build_clash_proxy(n):
             f"      path: {q(n.get('path','/'))}",
             "      mode: auto",
         ]
+    elif t == "vless-xhttp-argo":
+        lines += [
+            "    type: vless",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    uuid: {q(n['uuid'])}",
+            "    network: xhttp",
+            "    tls: true",
+            "    udp: false",
+            f"    servername: {q(n['sni'])}",
+            "    client-fingerprint: chrome",
+            "    xhttp-opts:",
+            f"      path: {q(n.get('path','/'))}",
+            "      mode: auto",
+        ]
     elif t == "anytls":
         lines += [
             "    type: anytls",
@@ -825,6 +840,42 @@ print_all_sub_links() {
 # 前置条件：域名已托管到 Cloudflare；在 Cloudflare 后台 Zero Trust -> Networks -> Tunnels
 # 创建隧道，Public Hostname 填子域名，Service 填 https://localhost:<订阅端口> 并开启 No TLS Verify，
 # 复制隧道 Token 后运行本项。
+add_xray_xhttp_argo() {
+    if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]]; then install_or_update_xray || return 1; fi
+    init_xray_conf
+    echo -e "\n${BLUE}--- XHTTP Argo 备用节点 ---${NC}"
+    echo "前置条件：Cloudflare 隧道已建好，后台给隧道加一个 Public Hostname，"
+    echo "Service 填 http://localhost:本地端口（下面输入的端口）。"
+    local domain="" port=""
+    read -rp "请输入该 Public Hostname 域名（如 xhttp.example.com）: " domain
+    domain="$(printf '%s' "$domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
+    [[ -n "$domain" && "$domain" == *.* ]] || { warn "域名无效，已取消"; return 1; }
+    pick_port 20844; port="$PICKED_PORT"
+    valid_port "$port" || { warn "端口无效"; return 1; }
+
+    local path uuid node_json meta_json uri
+    path="/xhttp$(openssl rand -hex 3)"
+    uuid="$("$XRAY_BIN" uuid)"
+    node_json="$(jq -n --argjson p "$port" --arg u "$uuid" --arg path "$path" '{
+      tag: "vless-xhttp-argo", listen: "127.0.0.1", port: $p, protocol: "vless",
+      settings: { clients: [{ id: $u }], decryption: "none" },
+      streamSettings: { network: "xhttp", security: "none", xhttpSettings: { path: $path, mode: "auto" } },
+      sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+    }')"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-xhttp-argo")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+    reload_xray_service || return 1
+
+    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&path=${path}&mode=auto#Xray-XHTTP-Argo"
+    meta_json="$(jq -n --arg tag "vless-xhttp-argo" --arg name "Xray-XHTTP-Argo" --arg type "vless-xhttp-argo" \
+      --arg server "$domain" --argjson port 443 --arg uuid "$uuid" --arg sni "$domain" \
+      --arg path "$path" --arg uri "$uri" \
+      '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, path:$path, uri:$uri}')"
+    save_node_json "vless-xhttp-argo" "$meta_json"
+    rebuild_subscription
+    ok "Xray-XHTTP-Argo 备用节点已创建（本地端口 ${port}，域名 ${domain}）"
+    echo "请确认 Cloudflare 后台该 Public Hostname 的 Service 为 http://localhost:${port}"
+}
+
 setup_argo_tunnel() {
     ensure_sub_meta
     source "$SUB_META"
@@ -1495,7 +1546,7 @@ delete_node() {
 
     child_tags="$(jq -r --arg b "$del_tag" 'to_entries[] | select(.value.base_tag == $b) | .key' "$NODES_JSON")"
     case "$del_tag" in
-        vless-reality-vision|vless-reality-grpc|vless-reality-xhttp)
+        vless-reality-vision|vless-reality-grpc|vless-reality-xhttp|vless-xhttp-argo)
             if [[ -s "$XRAY_CONF" ]]; then
                 jq --arg t "$del_tag" '.inbounds = [.inbounds[] | select(.tag != $t)]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
                 reload_xray_service || return 1
@@ -1814,7 +1865,7 @@ main_menu() {
         echo -e "  7. 开启 BBR / 开启每日自动更新"
         echo -e "  8. 卸载脚本 / 代理服务"
         echo -e "  9. 仅更新管理脚本（保留节点和配置）"
-        echo -e " 10. Argo 固定隧道 (Cloudflare Tunnel 域名订阅)"
+        echo -e " 10. Argo 固定隧道 / XHTTP 备用节点"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local choice=""
@@ -1829,7 +1880,16 @@ main_menu() {
             7) enable_bbr; setup_auto_update_cron; setup_health_check_cron; pause_back ;;
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
-            10) setup_argo_tunnel; pause_back ;;
+            10)
+                echo "1. 配置 Argo 固定隧道（订阅走域名）"
+                echo "2. 添加 XHTTP Argo 备用节点"
+                read -rp "请选择 [1-2]: " argo_choice
+                case "$argo_choice" in
+                    1) setup_argo_tunnel ;;
+                    2) add_xray_xhttp_argo ;;
+                    *) warn "编号无效" ;;
+                esac
+                pause_back ;;
             0) exit 0 ;;
             *) warn "请输入 0-10"; sleep 1 ;;
         esac
