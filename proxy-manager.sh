@@ -1337,7 +1337,7 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
     echo "  6. AnyTLS"
     echo "  A. 六个协议一起添加（汇总）"
     echo "  0. 返回"
-    read -rp "请选择协议编号 [0-6 / A]: " proto_choice
+    read -rp "请选择协议编号 [0-6，回车默认 A 六个一起]: " proto_choice
     local -a base_tags=()
     case "$proto_choice" in
         1) base_tags=("vless-reality-vision") ;;
@@ -1346,8 +1346,8 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
         4) base_tags=("hy2-in") ;;
         5) base_tags=("tuic-in") ;;
         6) base_tags=("anytls-in") ;;
-        A|a) base_tags=("vless-reality-vision" "vless-reality-grpc" "vless-reality-xhttp" "hy2-in" "tuic-in" "anytls-in") ;;
-        0|"") return 0 ;;
+        A|a|"") base_tags=("vless-reality-vision" "vless-reality-grpc" "vless-reality-xhttp" "hy2-in" "tuic-in" "anytls-in") ;;
+        0) return 0 ;;
         *) warn "编号无效"; return 1 ;;
     esac
 
