@@ -941,7 +941,7 @@ setup_argo_tunnel() {
     local argo_token=""
     echo "Token 在 Cloudflare 后台隧道页面，形如 eyJ 开头的一长串；"
     echo "也可以把后台给的整条命令粘贴进来（如 cloudflared.exe service install eyJ...），脚本会自动提取 Token。"
-    read -rp "请输入 Cloudflare 隧道 Token（或粘贴整条 install 命令）: " argo_token
+    read -rp "请输入 Cloudflare 隧道 Token: " argo_token
     # 接受整条 install 命令：提取其中 eyJ 开头的 Token；只粘 Token 时原样使用。
     if [[ "$argo_token" =~ (eyJ[A-Za-z0-9._-]+) ]]; then
         argo_token="${BASH_REMATCH[1]}"
