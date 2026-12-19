@@ -376,14 +376,6 @@ proxies:
 {proxy_blocks}
 
 proxy-groups:
-  - name: "手动选择"
-    type: select
-    proxies:
-      - "自动选择"
-      - "负载均衡"
-{name_lines}
-      - DIRECT
-
   - name: "自动选择"
     type: url-test
     url: http://www.gstatic.com/generate_204
@@ -401,6 +393,14 @@ proxy-groups:
     lazy: true
     proxies:
 {name_lines}
+
+  - name: "手动选择"
+    type: select
+    proxies:
+      - "自动选择"
+      - "负载均衡"
+{name_lines}
+      - DIRECT
 
   - name: "广告拦截"
     type: select
