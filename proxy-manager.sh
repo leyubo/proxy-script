@@ -948,20 +948,6 @@ delete_argo() {
             ok "Argo 固定隧道已删除，订阅恢复直连链接"
             print_all_sub_links
             ;;
-        6)
-            echo "正在检测解锁情况（直连出口）..."
-            local svc url code
-            for svc in "Netflix|https://www.netflix.com/title/81280792" "Disney+|https://www.disneyplus.com/" "HBO Max|https://www.max.com/" "Amazon Prime|https://www.primevideo.com/" "Spotify|https://www.spotify.com/" "TikTok|https://www.tiktok.com/" "Gemini|https://gemini.google.com/" "Claude|https://claude.ai/"; do
-                url="${svc#*|}"
-                code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" 2>/dev/null)"
-                echo "  ${svc%%|*}: $([[ "$code" == "200" || "$code" == "301" || "$code" == "302" ]] && echo 已解锁 || echo 未解锁/受限 "($code)")"
-            done
-            local cg yt
-            cg="$(curl -s --max-time 10 https://chatgpt.com/cdn-cgi/trace 2>/dev/null | grep -o 'loc=[A-Z]*' | cut -d= -f2)"
-            yt="$(curl -s --max-time 10 https://www.youtube.com/premium 2>/dev/null | grep -o '"countryCode":"[A-Z]*"' | head -1 | cut -d'"' -f4)"
-            echo "  ChatGPT: $([[ -n "$cg" && "$cg" != "CN" ]] && echo 已解锁 "($cg)" || echo 未解锁)"
-            echo "  YouTube Premium: ${yt:-未知}"
-            ;;
         0|"") return 0 ;;
         *) warn "编号无效" ;;
     esac
@@ -1840,6 +1826,20 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             [[ -s "$XRAY_CONF" ]] && jq '.outbounds = [.outbounds[] | select(.tag != "warp-out")] | .routing.rules = [.routing.rules[] | select(.outboundTag != "warp-out")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
             command -v warp-cli >/dev/null 2>&1 && warp-cli --accept-tos disconnect >>"$LOG_FILE" 2>&1 || true
             ok "WARP 分流已关闭"
+            ;;
+        6)
+            echo "正在检测解锁情况（直连出口）..."
+            local svc url code
+            for svc in "Netflix|https://www.netflix.com/title/81280792" "Disney+|https://www.disneyplus.com/" "HBO Max|https://www.max.com/" "Amazon Prime|https://www.primevideo.com/" "Spotify|https://www.spotify.com/" "TikTok|https://www.tiktok.com/" "Gemini|https://gemini.google.com/" "Claude|https://claude.ai/"; do
+                url="${svc#*|}"
+                code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" 2>/dev/null)"
+                echo "  ${svc%%|*}: $([[ "$code" == "200" || "$code" == "301" || "$code" == "302" ]] && echo 已解锁 || echo 未解锁/受限 "($code)")"
+            done
+            local cg yt
+            cg="$(curl -s --max-time 10 https://chatgpt.com/cdn-cgi/trace 2>/dev/null | grep -o 'loc=[A-Z]*' | cut -d= -f2)"
+            yt="$(curl -s --max-time 10 https://www.youtube.com/premium 2>/dev/null | grep -o '"countryCode":"[A-Z]*"' | head -1 | cut -d'"' -f4)"
+            echo "  ChatGPT: $([[ -n "$cg" && "$cg" != "CN" ]] && echo 已解锁 "($cg)" || echo 未解锁)"
+            echo "  YouTube Premium: ${yt:-未知}"
             ;;
         0|"") return 0 ;;
         *) warn "编号无效" ;;
