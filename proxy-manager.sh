@@ -948,6 +948,20 @@ delete_argo() {
             ok "Argo 固定隧道已删除，订阅恢复直连链接"
             print_all_sub_links
             ;;
+        6)
+            echo "正在检测解锁情况（直连出口）..."
+            local svc url code
+            for svc in "Netflix|https://www.netflix.com/title/81280792" "Disney+|https://www.disneyplus.com/" "HBO Max|https://www.max.com/" "Amazon Prime|https://www.primevideo.com/" "Spotify|https://www.spotify.com/" "TikTok|https://www.tiktok.com/" "Gemini|https://gemini.google.com/" "Claude|https://claude.ai/"; do
+                url="${svc#*|}"
+                code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" 2>/dev/null)"
+                echo "  ${svc%%|*}: $([[ "$code" == "200" || "$code" == "301" || "$code" == "302" ]] && echo 已解锁 || echo 未解锁/受限 "($code)")"
+            done
+            local cg yt
+            cg="$(curl -s --max-time 10 https://chatgpt.com/cdn-cgi/trace 2>/dev/null | grep -o 'loc=[A-Z]*' | cut -d= -f2)"
+            yt="$(curl -s --max-time 10 https://www.youtube.com/premium 2>/dev/null | grep -o '"countryCode":"[A-Z]*"' | head -1 | cut -d'"' -f4)"
+            echo "  ChatGPT: $([[ -n "$cg" && "$cg" != "CN" ]] && echo 已解锁 "($cg)" || echo 未解锁)"
+            echo "  YouTube Premium: ${yt:-未知}"
+            ;;
         0|"") return 0 ;;
         *) warn "编号无效" ;;
     esac
@@ -1747,8 +1761,9 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
     echo "3. 删除屏蔽规则"
     echo "4. 接入 WARP（自动安装，OpenAI / Netflix 分流）"
     echo "5. 关闭 WARP 分流"
+    echo "6. 流媒体 / ChatGPT 解锁检测"
     echo "0. 返回"
-    read -rp "请选择 [0-5]: " rc
+    read -rp "请选择 [0-6]: " rc
     case "$rc" in
         1)
             local dom=""
