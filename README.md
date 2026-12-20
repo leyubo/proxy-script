@@ -25,7 +25,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/leyubo/proxy-script/main/pro
 - 一键部署全部协议，端口可默认 / 随机 / 自定义
 - 订阅链接：有域名走 HTTPS，无域名回车用 IP HTTP 订阅
 - 多用户管理，每用户独立订阅
-- 服务端分流：屏蔽域名、WARP 出口
+- 服务端分流：WARP 出口（OpenAI / Netflix），菜单 3 可检测流媒体 / ChatGPT 解锁并验证 WARP 分流
 - BBR 加速、每日自动更新、健康检查自动重启
 - 菜单显示内核版本与更新提示、系统、服务器位置、IPv4/IPv6、BBR 状态
 

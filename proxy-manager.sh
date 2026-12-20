@@ -1745,8 +1745,10 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
     echo "1. 接入 WARP（自动安装，OpenAI / Netflix 分流）"
     echo "2. 关闭 WARP 分流"
     echo "3. 流媒体 / ChatGPT 解锁检测"
+    echo "4. 出口套家宽（上游 SOCKS5，全部流量走家宽 IP）"
+    echo "5. 关闭家宽出口（恢复直连）"
     echo "0. 返回"
-    read -rp "请选择 [0-3]: " rc
+    read -rp "请选择 [0-5]: " rc
     case "$rc" in
         1)
             local wp=""
@@ -1803,6 +1805,67 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             yt="$(curl -s --max-time 10 https://www.youtube.com/premium 2>/dev/null | grep -o '"countryCode":"[A-Z]*"' | head -1 | cut -d'"' -f4)"
             echo "  ChatGPT: $([[ -n "$cg" && "$cg" != "CN" ]] && echo 已解锁 "($cg)" || echo 未解锁)"
             echo "  YouTube Premium: ${yt:-未知}"
+            # WARP 分流验证: 上面测的是直连出口, 证明不了分流; 这里查规则是否写入 + 经 WARP SOCKS 实测出口
+            local warp_port="" warp_trace warp_cg warp_nf
+            [[ -s "$SB_CONF" ]] && warp_port="$(jq -r '.outbounds[]? | select(.tag=="warp-out") | .server_port // empty' "$SB_CONF" 2>/dev/null | head -1)"
+            [[ -z "$warp_port" && -s "$XRAY_CONF" ]] && warp_port="$(jq -r '.outbounds[]? | select(.tag=="warp-out") | .settings.servers[0].port // empty' "$XRAY_CONF" 2>/dev/null | head -1)"
+            if [[ -n "$warp_port" ]]; then
+                echo "WARP 分流验证（SOCKS5 127.0.0.1:${warp_port}）..."
+                if [[ -s "$SB_CONF" ]] && jq -e '.route.rules[]? | select(.outbound=="warp-out")' "$SB_CONF" >/dev/null 2>&1; then
+                    echo "  sing-box 分流规则: 已写入 (OpenAI / Netflix)"
+                else
+                    echo "  sing-box 分流规则: 未写入"
+                fi
+                if [[ -s "$XRAY_CONF" ]] && jq -e '.routing.rules[]? | select(.outboundTag=="warp-out")' "$XRAY_CONF" >/dev/null 2>&1; then
+                    echo "  Xray 分流规则: 已写入 (OpenAI / Netflix)"
+                else
+                    echo "  Xray 分流规则: 未写入"
+                fi
+                warp_trace="$(curl -s --max-time 10 --socks5-hostname "127.0.0.1:${warp_port}" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null)"
+                if echo "$warp_trace" | grep -q "warp=on"; then
+                    echo "  WARP 连接: warp=on（出口 $(echo "$warp_trace" | grep -o 'loc=[A-Z]*' | cut -d= -f2)）"
+                else
+                    echo "  WARP 连接: 未确认（warp-cli status 查看）"
+                fi
+                warp_cg="$(curl -s --max-time 10 --socks5-hostname "127.0.0.1:${warp_port}" https://chatgpt.com/cdn-cgi/trace 2>/dev/null | grep -o 'loc=[A-Z]*' | cut -d= -f2)"
+                echo "  ChatGPT（经 WARP）: $([[ -n "$warp_cg" && "$warp_cg" != "CN" ]] && echo 已解锁 "($warp_cg)" || echo 未解锁)"
+                warp_nf="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --socks5-hostname "127.0.0.1:${warp_port}" https://www.netflix.com/title/81280792 2>/dev/null)"
+                echo "  Netflix（经 WARP）: $([[ "$warp_nf" == "200" || "$warp_nf" == "301" || "$warp_nf" == "302" ]] && echo 已解锁 || echo 未解锁/受限 "($warp_nf)")"
+            else
+                echo "WARP 分流: 未接入（菜单 3 选 1 接入后，这里会验证规则和出口）"
+            fi
+            ;;
+        4)
+            local up_host="" up_port="" up_user="" up_pass=""
+            read -rp "家宽 SOCKS5 地址: " up_host
+            read -rp "家宽 SOCKS5 端口: " up_port
+            read -rp "用户名 [无则回车]: " up_user
+            [[ -n "$up_user" ]] && read -rsp "密码: " up_pass && echo
+            [[ -z "$up_host" ]] && { warn "地址不能为空"; return 1; }
+            valid_port "$up_port" || { warn "端口无效"; return 1; }
+            info "正在测试家宽出口..."
+            local up_ip=""
+            if [[ -n "$up_user" ]]; then
+                up_ip="$(curl -s --max-time 15 --socks5-hostname "${up_user}:${up_pass}@${up_host}:${up_port}" https://api.ipify.org 2>/dev/null)"
+            else
+                up_ip="$(curl -s --max-time 15 --socks5-hostname "${up_host}:${up_port}" https://api.ipify.org 2>/dev/null)"
+            fi
+            [[ -z "$up_ip" ]] && { warn "家宽代理连不上，未写入配置"; return 1; }
+            ok "家宽出口 IP: ${up_ip}"
+            [[ -s "$SB_CONF" ]] && jq --arg h "$up_host" --argjson p "$up_port" --arg u "$up_user" --arg pw "$up_pass" '
+              .outbounds = ([.outbounds[] | select(.tag != "residential-out")] + [{type:"socks", tag:"residential-out", server:$h, server_port:$p} + (if $u != "" then {username:$u, password:$pw} else {} end)]) |
+              .route.final = "residential-out"
+            ' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
+            [[ -s "$XRAY_CONF" ]] && jq --arg h "$up_host" --argjson p "$up_port" --arg u "$up_user" --arg pw "$up_pass" '
+              .outbounds = ([.outbounds[] | select(.tag != "residential-out")] + [{protocol:"socks", tag:"residential-out", settings:{servers:[{address:$h, port:$p} + (if $u != "" then {users:[{user:$u, pass:$pw}]} else {} end)]}}]) |
+              .routing.rules = ([.routing.rules[] | select(.outboundTag != "residential-out")] + [{type:"field", network:"tcp,udp", outboundTag:"residential-out"}])
+            ' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
+            ok "已套家宽出口，全部流量走 ${up_ip}（WARP 分流规则优先于家宽）"
+            ;;
+        5)
+            [[ -s "$SB_CONF" ]] && jq '.outbounds = [.outbounds[] | select(.tag != "residential-out")] | if .route.final == "residential-out" then del(.route.final) else . end' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
+            [[ -s "$XRAY_CONF" ]] && jq '.outbounds = [.outbounds[] | select(.tag != "residential-out")] | .routing.rules = [.routing.rules[] | select(.outboundTag != "residential-out")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
+            ok "家宽出口已关闭，恢复直连"
             ;;
         0|"") return 0 ;;
         *) warn "编号无效" ;;
