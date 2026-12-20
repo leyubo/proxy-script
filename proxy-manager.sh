@@ -796,7 +796,10 @@ rebuild_subscription() {
     mkdir -p "${SUB_DIR}/${SUB_TOKEN}/single"
     find "${SUB_DIR}/${SUB_TOKEN}/single" -maxdepth 1 -type f -delete 2>/dev/null || true
     rm -rf "${SUB_DIR}/${SUB_TOKEN}/user"
-    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}"
+    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}" || return 1
+    # 记录生成订阅所用的脚本版本，进菜单时据此判断模板是否需要同步。
+    sed -i '/^SUB_TEMPLATE_VERSION=/d' "$SUB_META"
+    printf 'SUB_TEMPLATE_VERSION=%s\n' "$SCRIPT_VERSION" >> "$SUB_META"
 }
 
 print_all_sub_links() {
@@ -1876,6 +1879,16 @@ self_update() {
         install -m 755 "$tmp_script" "$SCRIPT_PATH"
         ok "脚本已更新；旧版本已备份"
         setup_short_command
+        # 用新版脚本重新生成订阅，否则客户端刷新到的仍是旧模板
+        # （如已删除的代理组还会留在 Clash 里）。当前进程是旧代码，
+        # 必须调用落盘的新脚本来重建。
+        if [[ -s "$NODES_JSON" ]] && jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1; then
+            if "$SCRIPT_PATH" --rebuild-sub >/dev/null 2>&1; then
+                ok "订阅已按新版脚本重新生成，客户端刷新订阅后生效"
+            else
+                warn "订阅重新生成失败，客户端刷新到的可能仍是旧订阅"
+            fi
+        fi
     else
         warn "脚本更新失败：下载文件过小或语法检查未通过，旧版本未改动"
         rm -f "$tmp_script"
@@ -1999,6 +2012,14 @@ main_menu() {
     install_deps
     migrate_subscription_service
 
+    # 自更新后由新版脚本调用：只按当前节点重建订阅文件，不动节点配置。
+    if [[ "${1:-}" == "--rebuild-sub" ]]; then
+        if [[ -s "$NODES_JSON" ]] && jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1; then
+            rebuild_subscription
+        fi
+        exit 0
+    fi
+
     # 直接查看订阅：proxy-mgr --show-sub（也支持 aa --show-sub）
     if [[ "${1:-}" == "--show-sub" || "${1:-}" == "sub" ]]; then
         view_subscription_links
@@ -2019,6 +2040,18 @@ main_menu() {
         install_or_update_singbox || true
         self_update || true
         exit 0
+    fi
+
+    # 脚本更新后首次进菜单，订阅文件还是旧模板生成的（如已删除的代理组
+    # 还在 Clash 里）。版本标记不一致时按当前节点重建一次，不动节点配置。
+    if [[ -s "$NODES_JSON" && -s "$SUB_META" ]] \
+        && jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1 \
+        && ! grep -qx "SUB_TEMPLATE_VERSION=${SCRIPT_VERSION}" "$SUB_META"; then
+        if rebuild_subscription; then
+            ok "订阅已按当前脚本版本重新生成，客户端刷新订阅后生效"
+        else
+            warn "订阅重新生成失败，客户端刷新到的可能仍是旧订阅"
+        fi
     fi
 
     while true; do
