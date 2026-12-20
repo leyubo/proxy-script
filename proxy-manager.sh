@@ -330,12 +330,30 @@ def build_clash_proxy(n):
             "    network: xhttp",
             "    tls: true",
             "    udp: false",
-            f"    servername: {q(n['sni'])}",
+            f"    servername: {q(n.get('sni', n['server']))}",
             "    client-fingerprint: chrome",
             "    xhttp-opts:",
             f"      path: {q(n.get('path','/'))}",
-            f"      host: {q(n['sni'])}",
+            f"      host: {q(n.get('sni', n['server']))}",
             "      mode: packet-up",
+        ]
+    elif "ws" in t and "argo" in t:
+        # 旧版短暂生成的 WS Argo 节点：订阅重建时不能丢掉 ws 参数，
+        # 否则刷新订阅后 Argo 节点只剩名称、连不上。
+        lines += [
+            "    type: vless",
+            f"    server: {q(n['server'])}",
+            f"    port: {int(n['port'])}",
+            f"    uuid: {q(n['uuid'])}",
+            "    network: ws",
+            "    tls: true",
+            "    udp: false",
+            f"    servername: {q(n.get('sni', n['server']))}",
+            "    client-fingerprint: chrome",
+            "    ws-opts:",
+            f"      path: {q(n.get('path','/'))}",
+            "      headers:",
+            f"        Host: {q(n.get('sni', n['server']))}",
         ]
     elif t == "anytls":
         lines += [
@@ -377,7 +395,16 @@ def build_clash_proxy(n):
         ]
     return "\n".join(lines)
 
+KNOWN_TYPES = {"vless-vision", "vless-grpc", "vless-xhttp", "vless-xhttp-argo",
+               "anytls", "hysteria2", "tuic"}
+
+def is_known(n):
+    t = n.get("type", "")
+    return t in KNOWN_TYPES or ("ws" in t and "argo" in t)
+
 def build_clash_yaml(node_list):
+    # 未知类型只生成名称会让 Clash 整份配置失效；宁可跳过该节点。
+    node_list = [n for n in node_list if is_known(n)]
     names = [n["name"] for n in node_list]
     if not names:
         return "proxies: []\n"
@@ -502,12 +529,28 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 base_dir = os.path.realpath(sys.argv[1])
-port = int(sys.argv[2])
-legacy_token = sys.argv[3]
-admin_uuid = sys.argv[4]
-nodes_file = sys.argv[5]
-cert_file = sys.argv[6]
-key_file = sys.argv[7]
+if len(sys.argv) >= 8:
+    # 旧版启动参数（Token 在命令行里，systemctl status 会显示）；迁移后不再使用。
+    port = int(sys.argv[2])
+    legacy_token = sys.argv[3]
+    admin_uuid = sys.argv[4]
+    nodes_file = sys.argv[5]
+    cert_file = sys.argv[6]
+    key_file = sys.argv[7]
+else:
+    # 新版只传 sub.meta 路径，端口/Token/管理员 UUID 从文件读，不进进程参数。
+    meta = {}
+    with open(sys.argv[2], encoding="utf-8") as f:
+        for line in f:
+            if "=" in line:
+                k, v = line.rstrip("\n").split("=", 1)
+                meta[k.strip()] = v.strip()
+    port = int(meta["SUB_PORT"])
+    legacy_token = meta["SUB_TOKEN"]
+    admin_uuid = meta["ADMIN_SUB_UUID"]
+    nodes_file = sys.argv[3]
+    cert_file = sys.argv[4]
+    key_file = sys.argv[5]
 legacy_root = os.path.realpath(os.path.join(base_dir, legacy_token))
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -872,7 +915,7 @@ print_all_sub_links() {
 add_xray_xhttp_argo() {
     if [[ "${SKIP_UPDATE:-0}" != "1" || ! -x "$XRAY_BIN" ]]; then install_or_update_xray || return 1; fi
     init_xray_conf
-    echo -e "\n${BLUE}--- XHTTP Argo 备用节点 ---${NC}"
+    echo -e "\n${BLUE}--- WS Argo 备用节点 ---${NC}"
     echo "前置条件：Cloudflare 隧道已建好，后台给隧道加一个 Public Hostname，"
     echo "Service 填 http://localhost:本地端口（下面输入的端口）。"
     if ! systemctl is-active --quiet proxy-argo 2>/dev/null; then
@@ -894,42 +937,42 @@ add_xray_xhttp_argo() {
     valid_port "$port" || { warn "端口无效"; return 1; }
 
     local path uuid node_json meta_json uri
-    path="/xhttp$(openssl rand -hex 3)"
+    path="/ws$(openssl rand -hex 3)"
     uuid="$("$XRAY_BIN" uuid)"
     node_json="$(jq -n --argjson p "$port" --arg u "$uuid" --arg path "$path" '{
-      tag: "vless-xhttp-argo", listen: "127.0.0.1", port: $p, protocol: "vless",
+      tag: "vless-ws-argo", listen: "127.0.0.1", port: $p, protocol: "vless",
       settings: { clients: [{ id: $u }], decryption: "none" },
-      streamSettings: { network: "xhttp", security: "none", xhttpSettings: { path: $path, mode: "packet-up" } },
+      streamSettings: { network: "ws", security: "none", wsSettings: { path: $path } },
       sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
     }')"
-    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-xhttp-argo")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+    jq --argjson n "$node_json" '.inbounds = ([.inbounds[] | select(.tag != "vless-xhttp-argo" and .tag != "vless-ws-argo")] + [$n])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
     reload_xray_service || return 1
 
-    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=xhttp&host=${domain}&path=${path}&mode=packet-up#Xray-XHTTP-Argo"
-    meta_json="$(jq -n --arg tag "vless-xhttp-argo" --arg name "Xray-XHTTP-Argo" --arg type "vless-xhttp-argo" \
+    uri="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&fp=chrome&type=ws&host=${domain}&path=${path}#Xray-WS-Argo"
+    meta_json="$(jq -n --arg tag "vless-ws-argo" --arg name "Xray-WS-Argo" --arg type "vless-ws-argo" \
       --arg server "$domain" --argjson port 443 --arg uuid "$uuid" --arg sni "$domain" \
       --arg path "$path" --arg uri "$uri" \
       '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, path:$path, uri:$uri}')"
-    save_node_json "vless-xhttp-argo" "$meta_json"
+    save_node_json "vless-ws-argo" "$meta_json"
     rebuild_subscription
-    ok "Xray-XHTTP-Argo 备用节点已创建（本地端口 ${port}，域名 ${domain}）"
+    ok "Xray-WS-Argo 备用节点已创建（本地端口 ${port}，域名 ${domain}）"
     echo "请确认 Cloudflare 后台该 Public Hostname 的 Service 为 http://localhost:${port}"
 }
 
 delete_argo() {
-    echo "1. 删除 XHTTP Argo 备用节点"
+    echo "1. 删除 WS Argo 备用节点"
     echo "2. 删除 Argo 固定隧道（停服务、删 Token、订阅恢复直连链接）"
     echo "0. 返回"
     read -rp "请选择 [0-2]: " dc
     case "$dc" in
         1)
             if [[ -s "$XRAY_CONF" ]]; then
-                jq '.inbounds = [.inbounds[] | select(.tag != "vless-xhttp-argo")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
+                jq '.inbounds = [.inbounds[] | select(.tag != "vless-xhttp-argo" and .tag != "vless-ws-argo")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
                 reload_xray_service || true
             fi
-            [[ -s "$NODES_JSON" ]] && jq 'del(.["vless-xhttp-argo"])' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
+            [[ -s "$NODES_JSON" ]] && jq 'del(.["vless-xhttp-argo"], .["vless-ws-argo"])' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
             rebuild_subscription
-            ok "XHTTP Argo 备用节点已删除"
+            ok "WS Argo 备用节点已删除"
             ;;
         2)
             local confirm=""
@@ -947,6 +990,26 @@ delete_argo() {
         0|"") return 0 ;;
         *) warn "编号无效" ;;
     esac
+}
+
+write_argo_service() {
+    # Token 用 --token-file 从 600 文件读取，不进进程参数，
+    # 避免 systemctl status / ps 把完整 Token 显示出来。
+    cat > /etc/systemd/system/proxy-argo.service <<EOF
+[Unit]
+Description=Cloudflare Tunnel (Proxy Manager Argo)
+After=network-online.target proxy-sub.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate run --token-file ${WORK_DIR}/argo.token
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
 }
 
 # 只启动 cloudflared 隧道服务（输入 Token），不改订阅链接。
@@ -989,21 +1052,7 @@ setup_argo_tunnel() {
 
     printf '%s' "$argo_token" > "${WORK_DIR}/argo.token"
     chmod 600 "${WORK_DIR}/argo.token"
-    cat > /etc/systemd/system/proxy-argo.service <<EOF
-[Unit]
-Description=Cloudflare Tunnel (Proxy Manager Argo)
-After=network-online.target proxy-sub.service
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart=/bin/sh -c '/usr/local/bin/cloudflared tunnel --no-autoupdate run --token "$(cat ${WORK_DIR}/argo.token)"'
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-EOF
+    write_argo_service
     systemctl daemon-reload
     systemctl enable --now proxy-argo >/dev/null 2>&1 || systemctl restart proxy-argo
     sleep 3
@@ -1014,7 +1063,7 @@ EOF
 
     ok "Argo 隧道服务已启动（proxy-argo），订阅链接未改变。"
     echo "下一步：在 Cloudflare 后台给隧道加 Public Hostname（Service 填 http://localhost:20844），"
-    echo "再选菜单 10 -> 2 添加 XHTTP Argo 备用节点。"
+    echo "再选菜单 10 -> 2 添加 WS Argo 备用节点。"
 }
 
 # 可选：让订阅链接也走隧道域名（与 XHTTP Argo 节点互相独立）。
@@ -1145,7 +1194,7 @@ Description=Proxy Subscription HTTPS Server
 After=network.target
 [Service]
 Type=simple
-ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${ADMIN_SUB_UUID} ${NODES_JSON} ${cert_file} ${key_file}
+ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_META} ${NODES_JSON} ${cert_file} ${key_file}
 Restart=always
 RestartSec=3s
 [Install]
@@ -1269,7 +1318,7 @@ add_xray_reality_xhttp() {
     valid_port "$port" || { warn "端口无效"; return 1; }
     check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
 
-    path="/xhttp$(openssl rand -hex 3)"
+    path="/ws$(openssl rand -hex 3)"
     uuid="$("$XRAY_BIN" uuid)"
     keys="$("$XRAY_BIN" x25519)"
     priv="$(printf '%s\n' "$keys" | awk '/[Pp]rivate/ {print $NF; exit}' | tr -d '[:space:]')"
@@ -1972,31 +2021,37 @@ uninstall_proxy_manager() {
 }
 
 migrate_subscription_service() {
-    # 升级旧版时同步订阅服务启动参数，避免旧 systemd 参数导致重启后服务无法启动。
-    [[ -f /etc/systemd/system/proxy-sub.service && -s "$SUB_META" ]] || return 0
+    # 旧版把订阅 Token 和管理员 UUID 写在 ExecStart 参数里，
+    # systemctl status / ps 都能看到。改成只传 sub.meta 路径，
+    # 其余参数（证书等）原样保留；已迁移则不重启服务。
+    local unit=/etc/systemd/system/proxy-sub.service
+    [[ -f "$unit" && -s "$SUB_META" ]] || return 0
     source "$SUB_META"
     [[ -n "${SUB_TOKEN:-}" && -n "${SUB_PORT:-}" && -n "${ADMIN_SUB_UUID:-}" ]] || return 0
-    local cert_file="${CERT_DIR}/self.crt" key_file="${CERT_DIR}/self.key" py_bin
-    if [[ -n "${SUB_DOMAIN:-}" && -s "/etc/letsencrypt/live/${SUB_DOMAIN}/fullchain.pem" && -s "/etc/letsencrypt/live/${SUB_DOMAIN}/privkey.pem" ]]; then
-        cert_file="/etc/letsencrypt/live/${SUB_DOMAIN}/fullchain.pem"
-        key_file="/etc/letsencrypt/live/${SUB_DOMAIN}/privkey.pem"
+    grep -Fq " ${SUB_TOKEN} ${ADMIN_SUB_UUID} " "$unit" || return 0
+    sed -i "s| ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${ADMIN_SUB_UUID} | ${SUB_DIR} ${SUB_META} |" "$unit"
+    if grep -Fq " ${SUB_TOKEN} " "$unit"; then
+        warn "订阅服务参数迁移未完成，Token 仍在启动参数里"
+        return 0
     fi
-    [[ -s "$cert_file" && -s "$key_file" ]] || return 0
-    py_bin="$(command -v python3)"
-    cat > /etc/systemd/system/proxy-sub.service <<EOF
-[Unit]
-Description=Proxy Subscription HTTPS Server
-After=network.target
-[Service]
-Type=simple
-ExecStart=${py_bin} ${SUB_SERVER_PY} ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${ADMIN_SUB_UUID} ${NODES_JSON} ${cert_file} ${key_file}
-Restart=always
-RestartSec=3s
-[Install]
-WantedBy=multi-user.target
-EOF
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务升级重启失败，请进入订阅管理重新配置并检查证书"
+}
+
+migrate_argo_service() {
+    # 旧版 ExecStart 用 $(cat argo.token) 展开 Token，
+    # systemctl status 会把完整 Token 显示出来。改用 --token-file，
+    # Token 只留在 600 权限的文件里；已迁移则不重启隧道。
+    local unit=/etc/systemd/system/proxy-argo.service
+    [[ -f "$unit" && -s "${WORK_DIR}/argo.token" ]] || return 0
+    grep -q -- "--token-file" "$unit" && return 0
+    command -v cloudflared >/dev/null 2>&1 || return 0
+    cloudflared tunnel run --help 2>&1 | grep -q -- "--token-file" || return 0
+    write_argo_service
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if systemctl is-active --quiet proxy-argo 2>/dev/null; then
+        systemctl restart proxy-argo >/dev/null 2>&1 || warn "Argo 隧道迁移重启失败，请检查 proxy-argo 服务"
+    fi
 }
 
 pause_back() {
@@ -2011,6 +2066,7 @@ main_menu() {
     install_self_copy
     install_deps
     migrate_subscription_service
+    migrate_argo_service
 
     # 自更新后由新版脚本调用：只按当前节点重建订阅文件，不动节点配置。
     if [[ "${1:-}" == "--rebuild-sub" ]]; then
@@ -2078,7 +2134,7 @@ main_menu() {
         echo -e "  7. 开启 BBR / 开启每日自动更新"
         echo -e "  8. 卸载脚本 / 代理服务"
         echo -e "  9. 仅更新管理脚本（保留节点和配置）"
-        echo -e " 10. Argo 固定隧道 / XHTTP 备用节点"
+        echo -e " 10. Argo 固定隧道 / WS 备用节点"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local xray_ver sb_ver xray_state sb_state os_name ipv4 ipv6
@@ -2143,7 +2199,7 @@ main_menu() {
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
             10)
-                echo "1. 配置 Argo 隧道 + XHTTP 备用节点（输 Token 后建节点）"
+                echo "1. 配置 Argo 隧道 + WS 备用节点（输 Token 后建节点）"
                 echo "2. 删除 Argo（备用节点 / 隧道服务）"
                 echo "3. 订阅走 Argo 隧道域名（可选，与备用节点独立）"
                 read -rp "请选择 [1-3]: " argo_choice

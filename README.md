@@ -10,7 +10,7 @@ sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，�
 - Hysteria2（支持端口跳跃）
 - TUIC v5
 - AnyTLS
-- XHTTP over Cloudflare Argo 固定隧道（备用节点）
+- WS over Cloudflare Argo 固定隧道（备用节点）
 
 ## 一键安装
 
@@ -30,6 +30,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/leyubo/proxy-script/main/pro
 - 菜单显示 VPS 状态（负载 / 内存 / 硬盘 / 运行时间）、内核版本与更新提示、系统、服务器位置、IPv4/IPv6、BBR 状态、当前节点和聚合订阅链接（截图分享前请遮住订阅链接）
 - Clash 代理组：自动选择 / 负载均衡 / 手动选择，广告域名直接拦截
 - 脚本更新后自动重建订阅文件，刷新 Clash 即可生效
+- Argo 隧道 Token 与订阅 Token 只保存在服务器本地文件中，不出现在进程参数里
 
 ## 系统要求
 
