@@ -1742,50 +1742,13 @@ deploy_all_protocols() {
 add_domain_routing() {
     echo -e "
 ${BLUE}--- 服务端分流规则管理 ---${NC}"
-    echo "1. 添加屏蔽域名"
-    echo "2. 查看屏蔽规则"
-    echo "3. 删除屏蔽规则"
-    echo "4. 接入 WARP（自动安装，OpenAI / Netflix 分流）"
-    echo "5. 关闭 WARP 分流"
-    echo "6. 流媒体 / ChatGPT 解锁检测"
+    echo "1. 接入 WARP（自动安装，OpenAI / Netflix 分流）"
+    echo "2. 关闭 WARP 分流"
+    echo "3. 流媒体 / ChatGPT 解锁检测"
     echo "0. 返回"
-    read -rp "请选择 [0-6]: " rc
+    read -rp "请选择 [0-3]: " rc
     case "$rc" in
         1)
-            local dom=""
-            read -rp "输入要屏蔽的域名后缀: " dom
-            dom="$(printf '%s' "$dom" | tr -d '[:space:]')"
-            [[ -z "$dom" ]] && return 0
-            if [[ -s "$SB_CONF" ]] && jq -e --arg d "$dom" '[.route.rules[]? | select(.action=="reject") | .domain_suffix[]?] | index($d)' "$SB_CONF" >/dev/null 2>&1; then
-                warn "${dom} 已在屏蔽列表中，不重复添加"; return 0
-            fi
-            [[ -s "$XRAY_CONF" ]] && jq --arg d "domain:${dom}" '.routing.rules = ([.routing.rules[] | select(.outboundTag != "block" or (.domain // [] | index($d) | not))] + [{type:"field", domain:[$d], outboundTag:"block"}])' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
-            [[ -s "$SB_CONF" ]] && jq --arg d "$dom" '.route.rules += [{domain_suffix:[$d], action:"reject"}]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
-            ok "已屏蔽: ${dom}"
-            ;;
-        2)
-            echo "当前屏蔽域名:"
-            if [[ -s "$SB_CONF" ]]; then
-                jq -r '[.route.rules[]? | select(.action=="reject") | .domain_suffix[]?] | if length==0 then "  (无)" else (to_entries[] | "  \(.key+1). \(.value)") end' "$SB_CONF"
-            else
-                echo "  (无)"
-            fi
-            ;;
-        3)
-            local list dom=""
-            list="$(jq -r '[.route.rules[]? | select(.action=="reject") | .domain_suffix[]?] | .[]' "$SB_CONF" 2>/dev/null)"
-            [[ -z "$list" ]] && { warn "没有屏蔽规则"; return 0; }
-            echo "$list" | nl -w2 -s'. '
-            read -rp "输入要删除的编号或域名: " dom
-            if [[ "$dom" =~ ^[0-9]+$ ]]; then
-                dom="$(echo "$list" | sed -n "${dom}p")"
-            fi
-            [[ -z "$dom" ]] && { warn "编号无效"; return 0; }
-            [[ -s "$XRAY_CONF" ]] && jq --arg d "domain:${dom}" '.routing.rules = [.routing.rules[] | select(.outboundTag != "block" or (.domain // [] | index($d) | not))]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
-            [[ -s "$SB_CONF" ]] && jq --arg d "$dom" '.route.rules = [.route.rules[] | select(.action != "reject" or (.domain_suffix // [] | index($d) | not))]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
-            ok "已删除屏蔽: ${dom}"
-            ;;
-        4)
             local wp=""
             read -rp "WARP SOCKS5 端口 [默认 40000]: " wp; wp="${wp:-40000}"
             valid_port "$wp" || { warn "端口无效"; return 1; }
@@ -1821,13 +1784,13 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             ' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
             ok "已分流至 WARP (${wp})"
             ;;
-        5)
+        2)
             [[ -s "$SB_CONF" ]] && jq '.outbounds = [.outbounds[] | select(.tag != "warp-out")] | .route.rules = [.route.rules[] | select(.outbound != "warp-out")]' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
             [[ -s "$XRAY_CONF" ]] && jq '.outbounds = [.outbounds[] | select(.tag != "warp-out")] | .routing.rules = [.routing.rules[] | select(.outboundTag != "warp-out")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
             command -v warp-cli >/dev/null 2>&1 && warp-cli --accept-tos disconnect >>"$LOG_FILE" 2>&1 || true
             ok "WARP 分流已关闭"
             ;;
-        6)
+        3)
             echo "正在检测解锁情况（直连出口）..."
             local svc url code
             for svc in "Netflix|https://www.netflix.com/title/81280792" "Disney+|https://www.disneyplus.com/" "HBO Max|https://www.max.com/" "Amazon Prime|https://www.primevideo.com/" "Spotify|https://www.spotify.com/" "TikTok|https://www.tiktok.com/" "Gemini|https://gemini.google.com/" "Claude|https://claude.ai/"; do
@@ -2019,7 +1982,7 @@ main_menu() {
         echo -e "${BLUE}========================================================${NC}"
         echo -e "  1. [一键] 部署 6 种协议 + 生成订阅（个人使用也可只选一种）"
         echo -e "  2. 查看订阅链接 (HTTPS)"
-        echo -e "  3. 服务端分流管理 (屏蔽域名 / WARP)"
+        echo -e "  3. 服务端分流管理 (WARP / 解锁检测)"
         echo -e "  4. [可选] 添加额外用户（多人共用服务器时使用）"
         echo -e "  5. 删除节点 / 用户（同步撤销用户凭据）"
         echo -e "  6. 立即更新 Xray / sing-box 内核 & 脚本"
