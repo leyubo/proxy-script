@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Proxy Manager v2.7.3 - sing-box & Xray 双内核管理脚本
+# Proxy Manager v2.8.0 - sing-box & Xray 双内核管理脚本
 # 新增: 订阅 HTTPS | 多用户支持 | 智能分流 | 端口检测 | 节点删除
 # 适用系统: Debian 11/12, Ubuntu 20.04/22.04/24.04 (amd64 / arm64)
 # ==============================================================================
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.7.3"
+SCRIPT_VERSION="2.8.0"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -440,14 +440,7 @@ proxy-groups:
       - "自动选择"
       - "负载均衡"
 {name_lines}
-      - DIRECT
 
-  - name: "广告拦截"
-    type: select
-    proxies:
-      - REJECT
-      - DIRECT
-      - "手动选择"
 
 rules:
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
@@ -459,7 +452,7 @@ rules:
   - IP-CIDR6,fe80::/10,DIRECT,no-resolve
   - IP-CIDR6,::1/128,DIRECT,no-resolve
   - GEOSITE,private,DIRECT
-  - GEOSITE,category-ads-all,广告拦截
+  - GEOSITE,category-ads-all,REJECT
   - DOMAIN-SUFFIX,browserleaks.com,手动选择
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve
