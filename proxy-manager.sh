@@ -2031,6 +2031,13 @@ migrate_subscription_service() {
     [[ -f "$unit" && -s "$SUB_META" ]] || return 0
     source "$SUB_META"
     [[ -n "${SUB_TOKEN:-}" && -n "${SUB_PORT:-}" && -n "${ADMIN_SUB_UUID:-}" ]] || return 0
+    # IP 订阅模式（无域名）链接是 http，服务却可能还带着旧自签名证书走 HTTPS，
+    # 客户端按 http 更新会失败；无域名时把证书参数改成 none 并重启。
+    if [[ -z "${SUB_DOMAIN:-}" ]] && grep -Eq 'self\.(crt|key)' "$unit"; then
+        sed -i -E 's# [^ ]*self\.crt [^ ]*self\.key( |$)# none none\1#' "$unit"
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务重启失败，请检查 proxy-sub 服务"
+    fi
     grep -Fq " ${SUB_TOKEN} ${ADMIN_SUB_UUID} " "$unit" || return 0
     sed -i "s| ${SUB_DIR} ${SUB_PORT} ${SUB_TOKEN} ${ADMIN_SUB_UUID} | ${SUB_DIR} ${SUB_META} |" "$unit"
     if grep -Fq " ${SUB_TOKEN} " "$unit"; then
