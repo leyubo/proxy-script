@@ -2067,11 +2067,17 @@ main_menu() {
         xray_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/XTLS/Xray-core/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
         sb_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/SagerNet/sing-box/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
         location="$(curl -fsS --max-time 3 'http://ip-api.com/json/?lang=zh-CN&fields=country,regionName,city' 2>/dev/null | jq -r '[.country,.regionName,.city] | map(select(. != "")) | join(" ")' 2>/dev/null)"
+        local cpu_load mem_used disk_used uptime_str bbr_state
+        cpu_load="$(awk '{print $1}' /proc/loadavg 2>/dev/null)"
+        mem_used="$(free -m 2>/dev/null | awk '/^Mem:/ {printf "%d/%dMB", $3, $2}')"
+        disk_used="$(df -h / 2>/dev/null | awk 'NR==2 {printf "%s/%s (%s)", $3, $2, $5}')"
+        uptime_str="$(uptime -p 2>/dev/null | sed 's/^up //')"
+        bbr_state="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
+        echo -e "${GREEN}VPS 状态及信息:${NC}"
+        echo -e "  负载: ${cpu_load}  内存: ${mem_used}  硬盘: ${disk_used}  运行时间: ${uptime_str}"
         echo -e "  Xray: ${xray_ver:-未安装} (${xray_state})${xray_latest:+  最新: ${xray_latest}$([[ -n "$xray_ver" && "$xray_ver" != "$xray_latest" ]] && echo '  ← 有更新，菜单 6')}"
         echo -e "  sing-box: ${sb_ver:-未安装} (${sb_state})${sb_latest:+  最新: ${sb_latest}$([[ -n "$sb_ver" && "$sb_ver" != "$sb_latest" ]] && echo '  ← 有更新，菜单 6')}"
         echo -e "  系统: ${os_name}  位置: ${location}"
-        local bbr_state
-        bbr_state="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
         echo -e "  IPv4: ${ipv4}  IPv6: ${ipv6}  BBR: $([[ "$bbr_state" == "bbr" ]] && echo 已开启 || echo 未开启)"
         echo -e "${BLUE}========================================================${NC}"
         if [[ -s "$NODES_JSON" ]]; then
