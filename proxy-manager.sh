@@ -2080,6 +2080,21 @@ main_menu() {
             if [[ -n "$node_list" ]]; then
                 echo -e "${GREEN}当前节点:${NC}"
                 echo "$node_list"
+                ensure_sub_meta
+                unset ARGO_DOMAIN SUB_DOMAIN
+                source "$SUB_META" 2>/dev/null
+                local sub_host base_url
+                sub_host="${SUB_DOMAIN:-$ipv4}"
+                if [[ -n "${ARGO_DOMAIN:-}" ]]; then
+                    base_url="https://${ARGO_DOMAIN}"
+                elif [[ -n "${SUB_DOMAIN:-}" ]]; then
+                    base_url="https://$(format_uri_host "$sub_host"):${SUB_PORT}"
+                else
+                    base_url="http://$(format_uri_host "$sub_host"):${SUB_PORT}"
+                fi
+                echo -e "${GREEN}聚合订阅:${NC}"
+                echo -e "  Clash: ${base_url}/${ADMIN_SUB_UUID}/clash.yaml"
+                echo -e "  v2ray: ${base_url}/${ADMIN_SUB_UUID}/v2ray.txt"
                 echo -e "${BLUE}========================================================${NC}"
             fi
         fi
