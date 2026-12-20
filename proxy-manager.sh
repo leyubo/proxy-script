@@ -953,6 +953,9 @@ add_xray_xhttp_argo() {
       --arg server "$domain" --argjson port 443 --arg uuid "$uuid" --arg sni "$domain" \
       --arg path "$path" --arg uri "$uri" \
       '{tag:$tag, name:$name, type:$type, server:$server, port:$port, uuid:$uuid, sni:$sni, path:$path, uri:$uri}')"
+    # 旧 XHTTP Argo 节点元数据必须一并删掉，否则订阅里新旧两个 Argo 并存，
+    # 客户端还会选到已失效的旧 XHTTP 节点。
+    [[ -s "$NODES_JSON" ]] && jq 'del(.["vless-xhttp-argo"])' "$NODES_JSON" > "${NODES_JSON}.tmp" && mv "${NODES_JSON}.tmp" "$NODES_JSON"
     save_node_json "vless-ws-argo" "$meta_json"
     rebuild_subscription
     ok "Xray-WS-Argo 备用节点已创建（本地端口 ${port}，域名 ${domain}）"
