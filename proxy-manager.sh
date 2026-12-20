@@ -1989,12 +1989,16 @@ main_menu() {
 
     while true; do
         clear 2>/dev/null || true
-        echo -e "\033[1;36m       _      ________     ___   _ ____   ___  ${NC}"
-        echo -e "\033[1;35m      | |    |  ____\ \   / / | | |  _ \ / _ \ ${NC}"
-        echo -e "\033[1;33m      | |    | |__   \ \_/ /| | | | |_) | | | |${NC}"
-        echo -e "\033[1;32m      | |    |  __|   \   / | | | |  _ <| | | |${NC}"
-        echo -e "\033[1;34m      | |____| |____   | |  | |_| | |_) | |_| |${NC}"
-        echo -e "\033[1;31m      |______|______|  |_|   \___/|____/ \___/ ${NC}"
+        local logo_pad=$(( ($(tput cols 2>/dev/null || echo 80) - 42) / 2 ))
+        [[ $logo_pad -lt 0 ]] && logo_pad=0
+        local logo_spaces
+        logo_spaces="$(printf '%*s' "$logo_pad" '')"
+        echo -e "${logo_spaces}[1;36m  _      ________     ___   _ ____   ___  ${NC}"
+        echo -e "${logo_spaces}[1;35m | |    |  ____\ \   / / | | |  _ \ / _ \ ${NC}"
+        echo -e "${logo_spaces}[1;33m | |    | |__   \ \_/ /| | | | |_) | | | |${NC}"
+        echo -e "${logo_spaces}[1;32m | |    |  __|   \   / | | | |  _ <| | | |${NC}"
+        echo -e "${logo_spaces}[1;34m | |____| |____   | |  | |_| | |_) | |_| |${NC}"
+        echo -e "${logo_spaces}[1;31m |______|______|  |_|   \___/|____/ \___/ ${NC}"
         echo -e "${BLUE}========================================================${NC}"
         echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)"
         echo -e "${BLUE}========================================================${NC}"
