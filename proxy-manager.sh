@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.2"
+SCRIPT_VERSION="2.8.3"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -269,7 +269,7 @@ if server_ipv6 and ":" in server_ipv6:
         if "argo" in n.get("type", "") or ":" in str(n.get("server", "")):
             continue
         m = dict(n)
-        m["name"] = n["name"] + "-IPv6"
+        m["name"] = "IPv6-" + n["name"]
         m["server"] = server_ipv6
         # Hy2 端口跳跃靠 IPv4 iptables 转发，IPv6 没有对应规则，
         # 副本去掉跳跃只走主端口，否则客户端跳到无监听端口会超时。
@@ -281,7 +281,7 @@ if server_ipv6 and ":" in server_ipv6:
         if old in uri:
             uri = uri.replace(old, "@[" + server_ipv6 + "]:", 1)
             if "#" in uri:
-                uri = uri + "-IPv6"
+                uri = uri.replace("#", "#IPv6-", 1)
             m["uri"] = uri
         extra.append(m)
     nodes = nodes + extra
