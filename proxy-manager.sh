@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.0"
+SCRIPT_VERSION="2.8.1"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -250,6 +250,7 @@ import sys
 
 nodes_file = sys.argv[1]
 out_dir = sys.argv[2]
+server_ipv6 = sys.argv[3] if len(sys.argv) > 3 else ""
 
 if not os.path.exists(nodes_file) or os.path.getsize(nodes_file) == 0:
     sys.exit(0)
@@ -258,6 +259,32 @@ with open(nodes_file, "r", encoding="utf-8") as f:
     data = json.load(f)
 
 nodes = list(data.values())
+
+# IPv6 入口副本：服务器有公网 IPv6 时，每个直连节点多生成一个 IPv6 入口版本，
+# 客户端自动选择组测延迟择优；接入网没有 IPv6 时该节点测不通、自动跳过。
+# Argo 节点走域名，不生成副本。
+if server_ipv6 and ":" in server_ipv6:
+    extra = []
+    for n in nodes:
+        if "argo" in n.get("type", "") or ":" in str(n.get("server", "")):
+            continue
+        m = dict(n)
+        m["name"] = n["name"] + "-IPv6"
+        m["server"] = server_ipv6
+        # Hy2 端口跳跃靠 IPv4 iptables 转发，IPv6 没有对应规则，
+        # 副本去掉跳跃只走主端口，否则客户端跳到无监听端口会超时。
+        m.pop("ports", None)
+        uri = n.get("uri", "")
+        if "mport=" in uri:
+            uri = uri.split("&mport=")[0] + ("#" + uri.split("#",1)[1] if "#" in uri else "")
+        old = "@" + str(n.get("server", "")) + ":"
+        if old in uri:
+            uri = uri.replace(old, "@[" + server_ipv6 + "]:", 1)
+            if "#" in uri:
+                uri = uri + "-IPv6"
+            m["uri"] = uri
+        extra.append(m)
+    nodes = nodes + extra
 single_dir = os.path.join(out_dir, "single")
 os.makedirs(single_dir, exist_ok=True)
 
@@ -839,7 +866,9 @@ rebuild_subscription() {
     mkdir -p "${SUB_DIR}/${SUB_TOKEN}/single"
     find "${SUB_DIR}/${SUB_TOKEN}/single" -maxdepth 1 -type f -delete 2>/dev/null || true
     rm -rf "${SUB_DIR}/${SUB_TOKEN}/user"
-    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}" || return 1
+    local server_ipv6
+    server_ipv6="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/ {split($2,a,"/"); print a[1]; exit}')"
+    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}" "$server_ipv6" || return 1
     # 记录生成订阅所用的脚本版本，进菜单时据此判断模板是否需要同步。
     sed -i '/^SUB_TEMPLATE_VERSION=/d' "$SUB_META"
     printf 'SUB_TEMPLATE_VERSION=%s\n' "$SCRIPT_VERSION" >> "$SUB_META"
@@ -1238,7 +1267,7 @@ add_xray_reality_vision() {
     [[ -z "$uuid" || -z "$priv" || -z "$pub" ]] && { warn "密钥生成失败"; return 1; }
     sid="$(openssl rand -hex 8)"
     ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
-    listen_ip="0.0.0.0"; [[ "$ip" == *:* ]] && listen_ip="::"
+    listen_ip="$(get_listen_addr)"
 
     node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg s "$sni" --arg pr "$priv" --arg sid "$sid" '{
       tag: "vless-reality-vision", listen: $l, port: $p, protocol: "vless",
@@ -1283,7 +1312,7 @@ add_xray_reality_grpc() {
     [[ -z "$uuid" || -z "$priv" || -z "$pub" ]] && { warn "密钥生成失败"; return 1; }
     sid="$(openssl rand -hex 8)"
     ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
-    listen_ip="0.0.0.0"; [[ "$ip" == *:* ]] && listen_ip="::"
+    listen_ip="$(get_listen_addr)"
 
     node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg s "$sni" --arg pr "$priv" --arg sid "$sid" --arg sn "$sname" '{
       tag: "vless-reality-grpc", listen: $l, port: $p, protocol: "vless",
@@ -1329,7 +1358,7 @@ add_xray_reality_xhttp() {
     [[ -z "$uuid" || -z "$priv" || -z "$pub" ]] && { warn "密钥生成失败"; return 1; }
     sid="$(openssl rand -hex 8)"
     ip="$(get_public_ip)"; uri_ip="$(format_uri_host "$ip")"
-    listen_ip="0.0.0.0"; [[ "$ip" == *:* ]] && listen_ip="::"
+    listen_ip="$(get_listen_addr)"
 
     node_json="$(jq -n --arg l "$listen_ip" --argjson p "$port" --arg u "$uuid" --arg s "$sni" --arg pr "$priv" --arg sid "$sid" --arg path "$path" '{
       tag: "vless-reality-xhttp", listen: $l, port: $p, protocol: "vless",
@@ -2048,6 +2077,33 @@ migrate_subscription_service() {
     systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务升级重启失败，请进入订阅管理重新配置并检查证书"
 }
 
+migrate_xray_ipv6_listen() {
+    # 旧版 Xray 入站只监听 0.0.0.0，订阅里的 IPv6 入口节点连不上。
+    # 服务器有公网 IPv6 时，把直连入站改监听 ::（双栈，IPv4 不受影响），
+    # Argo 的 127.0.0.1 入站不动；已迁移则不重启。
+    [[ -s "$XRAY_CONF" ]] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    ip -6 addr show scope global 2>/dev/null | grep -q 'inet6' || return 0
+    jq -e '[.inbounds[]? | select(.listen == "0.0.0.0")] | length > 0' "$XRAY_CONF" >/dev/null 2>&1 || return 0
+    local tmp="${XRAY_CONF}.tmp"
+    if jq '(.inbounds[]? | select(.listen == "0.0.0.0") | .listen) = "::"' "$XRAY_CONF" > "$tmp" 2>/dev/null \
+        && jq -e . "$tmp" >/dev/null 2>&1; then
+        cp -f "$XRAY_CONF" "${XRAY_CONF}.bak"
+        mv -f "$tmp" "$XRAY_CONF"
+        if systemctl is-active --quiet proxy-xray 2>/dev/null; then
+            if systemctl restart proxy-xray >/dev/null 2>&1; then
+                ok "Xray 入站已改双栈监听，IPv6 入口节点可用"
+            else
+                cp -f "${XRAY_CONF}.bak" "$XRAY_CONF"
+                systemctl restart proxy-xray >/dev/null 2>&1 || true
+                warn "Xray 双栈监听迁移失败，已恢复原配置"
+            fi
+        fi
+    else
+        rm -f "$tmp"
+    fi
+}
+
 migrate_argo_service() {
     # 旧版 ExecStart 用 $(cat argo.token) 展开 Token，
     # systemctl status 会把完整 Token 显示出来。改用 --token-file，
@@ -2077,6 +2133,7 @@ main_menu() {
     install_deps
     migrate_subscription_service
     migrate_argo_service
+    migrate_xray_ipv6_listen
 
     # 自更新后由新版脚本调用：只按当前节点重建订阅文件，不动节点配置。
     if [[ "${1:-}" == "--rebuild-sub" ]]; then
