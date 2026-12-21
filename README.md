@@ -1,4 +1,4 @@
-# Proxy Manager v2.8.0
+# Proxy Manager v2.8.4
 
 sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，生成 Clash / v2ray 订阅链接。
 
@@ -28,7 +28,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/leyubo/proxy-script/main/pro
 - 服务端分流：WARP 出口（OpenAI / Netflix），菜单 3 可检测流媒体 / ChatGPT 解锁并验证 WARP 分流；也可接入上游住宅代理出口（SOCKS5 链式转发）
 - BBR 加速、每日自动更新、健康检查自动重启
 - 菜单显示 VPS 状态（负载 / 内存 / 硬盘 / 运行时间）、内核版本与更新提示、系统、服务器位置、IPv4/IPv6、BBR 状态、当前节点和聚合订阅链接（截图分享前请遮住订阅链接）
-- Clash 代理组：自动选择 / 负载均衡 / 手动选择，广告域名直接拦截
+- Clash 代理组：自动选择 / 负载均衡 / 手动选择，广告域名直接拦截；规则走手动选择，日常请在手动选择里选“自动选择”，切网后自动重测换节点
+- IPv6 入口：服务器有公网 IPv6 时，订阅自动多一份 `IPv6-` 前缀的直连节点（入站双栈监听），接入网有 IPv6 时自动选择择优、无 IPv6 时自动跳过；无 IPv6 的 VPS 不生成副本
 - 脚本更新后自动重建订阅文件，刷新 Clash 即可生效
 - Argo 隧道 Token 与订阅 Token 只保存在服务器本地文件中，不出现在进程参数里
 
