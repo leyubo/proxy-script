@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.4"
+SCRIPT_VERSION="2.8.5"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -438,6 +438,33 @@ def build_clash_yaml(node_list):
         return "proxies: []\n"
     proxy_blocks = "\n".join(build_clash_proxy(n) for n in node_list)
     name_lines = "\n".join(f"      - {q(nm)}" for nm in names)
+    # 有 IPv6 入口节点时加故障转移：优先 IPv6 组，接入网无 IPv6 测不通自动切自动选择。
+    ipv6_names = [nm for nm in names if nm.startswith("IPv6-")]
+    if ipv6_names:
+        ipv6_lines = "\n".join(f"      - {q(nm)}" for nm in ipv6_names)
+        extra_groups = f"""
+  - name: "IPv6自动选择"
+    type: url-test
+    url: http://www.gstatic.com/generate_204
+    interval: 60
+    tolerance: 50
+    lazy: false
+    proxies:
+{ipv6_lines}
+
+  - name: "故障转移"
+    type: fallback
+    url: http://www.gstatic.com/generate_204
+    interval: 60
+    lazy: false
+    proxies:
+      - "IPv6自动选择"
+      - "自动选择"
+"""
+        manual_first = '      - "故障转移"\n      - "自动选择"'
+    else:
+        extra_groups = ""
+        manual_first = '      - "自动选择"' 
     return f"""# Proxy Manager v2.6 自动生成
 mixed-port: 7890
 allow-lan: false
@@ -470,7 +497,7 @@ dns:
 proxies:
 {proxy_blocks}
 
-proxy-groups:
+proxy-groups:{extra_groups}
   - name: "自动选择"
     type: url-test
     url: http://www.gstatic.com/generate_204
@@ -492,7 +519,7 @@ proxy-groups:
   - name: "手动选择"
     type: select
     proxies:
-      - "自动选择"
+{manual_first}
       - "负载均衡"
 {name_lines}
 
