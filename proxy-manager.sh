@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.3"
+SCRIPT_VERSION="2.8.4"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -269,6 +269,7 @@ if server_ipv6 and ":" in server_ipv6:
         if "argo" in n.get("type", "") or ":" in str(n.get("server", "")):
             continue
         m = dict(n)
+        m["_ipv6_copy"] = True
         m["name"] = "IPv6-" + n["name"]
         m["server"] = server_ipv6
         # Hy2 端口跳跃靠 IPv4 iptables 转发，IPv6 没有对应规则，
@@ -473,9 +474,9 @@ proxy-groups:
   - name: "自动选择"
     type: url-test
     url: http://www.gstatic.com/generate_204
-    interval: 300
+    interval: 60
     tolerance: 50
-    lazy: true
+    lazy: false
     proxies:
 {name_lines}
 
@@ -529,6 +530,9 @@ with open(os.path.join(out_dir, "clash.yaml"), "w", encoding="utf-8") as f:
     f.write(build_clash_yaml(nodes))
 
 for n in nodes:
+    # IPv6 副本与原节点同 tag，不能写 single/，否则会覆盖原节点的单节点订阅。
+    if n.get("_ipv6_copy"):
+        continue
     tag = n["tag"]
     single_b64 = base64.b64encode((n["uri"] + "\n").encode("utf-8")).decode("ascii")
     with open(os.path.join(single_dir, f"{tag}.txt"), "w", encoding="utf-8") as f:
@@ -536,15 +540,23 @@ for n in nodes:
     with open(os.path.join(single_dir, f"{tag}.yaml"), "w", encoding="utf-8") as f:
         f.write(build_clash_yaml([n]))
 
-    # 为每个额外用户生成独立订阅目录，目录名为用户设置的订阅 UUID。
+# 为每个额外用户生成独立订阅目录，目录名为用户设置的订阅 UUID。
+# 同一用户可能有多个协议节点（菜单 4 选 A），且每个直连节点还有 IPv6 副本，
+# 必须按 sub_uuid 分组整组写入，逐个写会互相覆盖、最后只剩一个节点。
+user_nodes = {}
+for n in nodes:
     sub_uuid = n.get("sub_uuid")
     if n.get("user_label") and sub_uuid:
-        user_dir = os.path.join(out_dir, "user", sub_uuid)
-        os.makedirs(user_dir, exist_ok=True)
-        with open(os.path.join(user_dir, "v2ray.txt"), "w", encoding="utf-8") as f:
-            f.write(single_b64)
-        with open(os.path.join(user_dir, "clash.yaml"), "w", encoding="utf-8") as f:
-            f.write(build_clash_yaml([n]))
+        user_nodes.setdefault(sub_uuid, []).append(n)
+for sub_uuid, group in user_nodes.items():
+    user_dir = os.path.join(out_dir, "user", sub_uuid)
+    os.makedirs(user_dir, exist_ok=True)
+    group_uris = "\n".join(n["uri"] for n in group if n.get("uri"))
+    group_b64 = base64.b64encode((group_uris + "\n").encode("utf-8")).decode("ascii") if group_uris else ""
+    with open(os.path.join(user_dir, "v2ray.txt"), "w", encoding="utf-8") as f:
+        f.write(group_b64)
+    with open(os.path.join(user_dir, "clash.yaml"), "w", encoding="utf-8") as f:
+        f.write(build_clash_yaml(group))
 PYEOF
 
     cat > "$SUB_SERVER_PY" <<'PYEOF'
