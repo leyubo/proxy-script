@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.1"
+SCRIPT_VERSION="2.8.2"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
