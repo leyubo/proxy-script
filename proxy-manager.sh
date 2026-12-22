@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Proxy Manager v2.8.0 - sing-box & Xray 双内核管理脚本
+# Proxy Manager v2.8.6 - sing-box & Xray 双内核管理脚本
 # 新增: 订阅 HTTPS | 多用户支持 | 智能分流 | 端口检测 | 节点删除
 # 适用系统: Debian 11/12, Ubuntu 20.04/22.04/24.04 (amd64 / arm64)
 # ==============================================================================
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.5"
+SCRIPT_VERSION="2.8.6"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -29,6 +29,7 @@ SB_CONF="${WORK_DIR}/sing-box.json"
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
+BRIGHT_YELLOW='\033[1;93m'
 BLUE='\033[0;36m'
 NC='\033[0m'
 
@@ -1988,6 +1989,19 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
     esac
 }
 
+# 只取仓库脚本开头几 KB 读版本号，不整份下载；查不到就静默，不耽误进菜单。
+script_latest_version() {
+    curl -fsS --max-time 3 -r 0-4095 "$SCRIPT_URL" 2>/dev/null \
+        | sed -n 's/^SCRIPT_VERSION="\([0-9][0-9.]*\)".*/\1/p' \
+        | head -n1
+}
+
+# $1 是否比 $2 新（本地版更新时不提醒“更新”，避免误报降级）
+version_is_newer() {
+    [[ -n "${1:-}" && "$1" != "$2" ]] || return 1
+    [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -n1)" == "$1" ]]
+}
+
 self_update() {
     if [[ "$SCRIPT_URL" == *"YOUR_USERNAME"* ]]; then
         warn "尚未设置 SCRIPT_URL，跳过脚本自更新"
@@ -2216,6 +2230,10 @@ main_menu() {
         fi
     fi
 
+    # 进菜单时查一次管理脚本最新版，整个菜单过程复用，不反复请求仓库
+    local script_latest=""
+    script_latest="$(script_latest_version)"
+
     while true; do
         clear 2>/dev/null || true
         local logo_pad=$(( ($(tput cols 2>/dev/null || echo 80) - 42) / 2 ))
@@ -2229,7 +2247,7 @@ main_menu() {
         echo -e "${logo_spaces}[1;34m | |____| |____   | |  | |_| | |_) | |_| |${NC}"
         echo -e "${logo_spaces}[1;31m |______|______|  |_|   \___/|____/ \___/ ${NC}"
         echo -e "${BLUE}========================================================${NC}"
-        echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)"
+        echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)$(version_is_newer "$script_latest" "$SCRIPT_VERSION" && echo -e "  ${BRIGHT_YELLOW}← 管理脚本有更新 v${script_latest}，菜单 9 更新${NC}")"
         echo -e "${BLUE}========================================================${NC}"
         echo -e "  1. 一键部署（6 协议 + 订阅生成）"
         echo -e "  2. 查看订阅链接 (HTTPS)"
@@ -2261,10 +2279,13 @@ main_menu() {
         disk_used="$(df -h / 2>/dev/null | awk 'NR==2 {printf "%s/%s (%s)", $3, $2, $5}')"
         uptime_str="$(uptime -p 2>/dev/null | sed 's/^up //')"
         bbr_state="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
+        local xray_hint="" sb_hint=""
+        [[ -n "$xray_ver" && -n "$xray_latest" && "$xray_ver" != "$xray_latest" ]] && xray_hint="  ${BRIGHT_YELLOW}← 有更新，菜单 6${NC}"
+        [[ -n "$sb_ver" && -n "$sb_latest" && "$sb_ver" != "$sb_latest" ]] && sb_hint="  ${BRIGHT_YELLOW}← 有更新，菜单 6${NC}"
         echo -e "${GREEN}VPS 状态及信息:${NC}"
         echo -e "  负载: ${cpu_load}  内存: ${mem_used}  硬盘: ${disk_used}  运行时间: ${uptime_str}"
-        echo -e "  Xray: ${xray_ver:-未安装} (${xray_state})${xray_latest:+  最新: ${xray_latest}$([[ -n "$xray_ver" && "$xray_ver" != "$xray_latest" ]] && echo '  ← 有更新，菜单 6')}"
-        echo -e "  sing-box: ${sb_ver:-未安装} (${sb_state})${sb_latest:+  最新: ${sb_latest}$([[ -n "$sb_ver" && "$sb_ver" != "$sb_latest" ]] && echo '  ← 有更新，菜单 6')}"
+        echo -e "  Xray: ${xray_ver:-未安装} (${xray_state})${xray_latest:+  最新: ${xray_latest}}${xray_hint}"
+        echo -e "  sing-box: ${sb_ver:-未安装} (${sb_state})${sb_latest:+  最新: ${sb_latest}}${sb_hint}"
         echo -e "  系统: ${os_name}  位置: ${location}"
         echo -e "  IPv4: ${ipv4}  IPv6: ${ipv6}  BBR: $([[ "$bbr_state" == "bbr" ]] && echo 已开启 || echo 未开启)"
         echo -e "${BLUE}========================================================${NC}"
