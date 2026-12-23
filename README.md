@@ -1,6 +1,16 @@
-# Proxy Manager v2.8.14
+# Proxy Manager
 
-sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，生成 Clash / v2ray 订阅链接。
+sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，生成 Clash / v2ray 订阅链接。菜单化操作，部署、改端口、加用户、更新内核都在菜单里完成。
+
+One-click sing-box & Xray proxy manager for VPS: VLESS Vision/gRPC/XHTTP + REALITY, Hysteria2 with port hopping, TUIC v5, AnyTLS, plus a Cloudflare Argo fallback node. Generates Clash / v2ray subscriptions with IPv6-entry nodes and failover groups.
+
+## 一键安装
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh)
+```
+
+安装后输入 `aa` 打开管理菜单。当前版本 v2.8.14，菜单内会自动提示脚本与内核更新。
 
 ## 支持协议
 
@@ -11,14 +21,6 @@ sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，�
 - TUIC v5
 - AnyTLS
 - WS over Cloudflare Argo 固定隧道（备用节点）
-
-## 一键安装
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh)
-```
-
-安装后输入 `aa` 打开管理菜单。
 
 ## 功能
 
