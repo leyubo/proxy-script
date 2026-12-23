@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.7"
+SCRIPT_VERSION="2.8.8"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -29,7 +29,7 @@ SB_CONF="${WORK_DIR}/sing-box.json"
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
-BRIGHT_YELLOW='\033[1;93m'
+BRIGHT_GREEN='\033[1;92m'
 BLUE='\033[0;36m'
 NC='\033[0m'
 
@@ -2247,7 +2247,7 @@ main_menu() {
         echo -e "${logo_spaces}[1;34m| |____  | |___     | |    | |_| |  | |_) |  | |_| |${NC}"
         echo -e "${logo_spaces}[1;31m|______  |_____|    |_|     \___/   |____/    \___/ ${NC}"
         echo -e "${BLUE}========================================================${NC}"
-        echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)$(version_is_newer "$script_latest" "$SCRIPT_VERSION" && echo -e "  ${BRIGHT_YELLOW}← 管理脚本有更新 v${script_latest}，菜单 9 更新${NC}")"
+        echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)$(version_is_newer "$script_latest" "$SCRIPT_VERSION" && echo -e "  ${BRIGHT_GREEN}← 管理脚本有更新 v${script_latest}，菜单 9 更新${NC}")"
         echo -e "${BLUE}========================================================${NC}"
         echo -e "  1. 一键部署（6 协议 + 订阅生成）"
         echo -e "  2. 查看订阅链接 (HTTPS)"
@@ -2280,8 +2280,8 @@ main_menu() {
         uptime_str="$(uptime -p 2>/dev/null | sed 's/^up //')"
         bbr_state="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
         local xray_hint="" sb_hint=""
-        [[ -n "$xray_ver" && -n "$xray_latest" && "$xray_ver" != "$xray_latest" ]] && xray_hint="  ${BRIGHT_YELLOW}← 有更新，菜单 6${NC}"
-        [[ -n "$sb_ver" && -n "$sb_latest" && "$sb_ver" != "$sb_latest" ]] && sb_hint="  ${BRIGHT_YELLOW}← 有更新，菜单 6${NC}"
+        [[ -n "$xray_ver" && -n "$xray_latest" && "$xray_ver" != "$xray_latest" ]] && xray_hint="  ${BRIGHT_GREEN}← 有更新，菜单 6${NC}"
+        [[ -n "$sb_ver" && -n "$sb_latest" && "$sb_ver" != "$sb_latest" ]] && sb_hint="  ${BRIGHT_GREEN}← 有更新，菜单 6${NC}"
         echo -e "${GREEN}VPS 状态及信息:${NC}"
         echo -e "  负载: ${cpu_load}  内存: ${mem_used}  硬盘: ${disk_used}  运行时间: ${uptime_str}"
         echo -e "  Xray: ${xray_ver:-未安装} (${xray_state})${xray_latest:+  最新: ${xray_latest}}${xray_hint}"
