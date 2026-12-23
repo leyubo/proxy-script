@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.13"
+SCRIPT_VERSION="2.8.14"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -2086,7 +2086,7 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
               .route.rules = ([.route.rules[] | select(.outbound != "warp-out")] + [{domain_suffix:["openai.com","chatgpt.com","netflix.com","nflxvideo.net"], action:"route", outbound:"warp-out"}])
             ' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
             [[ -s "$XRAY_CONF" ]] && jq --argjson p "$wp" '
-              .outbounds = ([.outbounds[] | select(.tag != "warp-out")] + [{protocol:"socks", tag:"warp-out", settings:{servers:[{address:"127.0.0.1", port:$p}]}}]) |
+              .outbounds = ([.outbounds[] | select(.tag != "warp-out")] + [{protocol:"socks", tag:"warp-out", settings:{address:"127.0.0.1", port:$p}}]) |
               .routing.rules = ([.routing.rules[] | select(.outboundTag != "warp-out")] + [{type:"field", domain:["geosite:openai","geosite:netflix"], outboundTag:"warp-out"}])
             ' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
             ok "已分流至 WARP (${wp})"
@@ -2113,7 +2113,7 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             # WARP 分流验证: 上面测的是直连出口, 证明不了分流; 这里查规则是否写入 + 经 WARP SOCKS 实测出口
             local warp_port="" warp_trace warp_cg warp_nf
             [[ -s "$SB_CONF" ]] && warp_port="$(jq -r '.outbounds[]? | select(.tag=="warp-out") | .server_port // empty' "$SB_CONF" 2>/dev/null | head -1)"
-            [[ -z "$warp_port" && -s "$XRAY_CONF" ]] && warp_port="$(jq -r '.outbounds[]? | select(.tag=="warp-out") | .settings.servers[0].port // empty' "$XRAY_CONF" 2>/dev/null | head -1)"
+            [[ -z "$warp_port" && -s "$XRAY_CONF" ]] && warp_port="$(jq -r '.outbounds[]? | select(.tag=="warp-out") | (.settings.port // .settings.servers[0].port) // empty' "$XRAY_CONF" 2>/dev/null | head -1)"
             if [[ -n "$warp_port" ]]; then
                 echo "WARP 分流验证（SOCKS5 127.0.0.1:${warp_port}）..."
                 if [[ -s "$SB_CONF" ]] && jq -e '.route.rules[]? | select(.outbound=="warp-out")' "$SB_CONF" >/dev/null 2>&1; then
@@ -2162,7 +2162,7 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
               .route.final = "residential-out"
             ' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF" && reload_sb_service || true
             [[ -s "$XRAY_CONF" ]] && jq --arg h "$up_host" --argjson p "$up_port" --arg u "$up_user" --arg pw "$up_pass" '
-              .outbounds = ([.outbounds[] | select(.tag != "residential-out")] + [{protocol:"socks", tag:"residential-out", settings:{servers:[{address:$h, port:$p} + (if $u != "" then {users:[{user:$u, pass:$pw}]} else {} end)]}}]) |
+              .outbounds = ([.outbounds[] | select(.tag != "residential-out")] + [{protocol:"socks", tag:"residential-out", settings:({address:$h, port:$p} + (if $u != "" then {user:$u, pass:$pw} else {} end))}]) |
               .routing.rules = ([.routing.rules[] | select(.outboundTag != "residential-out")] + [{type:"field", network:"tcp,udp", outboundTag:"residential-out"}])
             ' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
             ok "已启用住宅代理出口，全部流量走 ${up_ip}（WARP 分流规则优先）"
@@ -2318,6 +2318,40 @@ migrate_subscription_service() {
     systemctl restart proxy-sub >/dev/null 2>&1 || warn "订阅服务升级重启失败，请进入订阅管理重新配置并检查证书"
 }
 
+migrate_xray_outbounds_flat() {
+    # Xray 26.12.22 移除了嵌套出站格式 settings.servers / settings.vnext，
+    # 只认扁平 settings（address/port 直接放 settings 里）。旧配置不迁移
+    # 更新内核时校验失败会回滚。扁平格式旧版也认，迁移后不影响现行版本。
+    [[ -s "$XRAY_CONF" ]] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    jq -e '[.outbounds[]? | select(.settings.servers or .settings.vnext)] | length > 0' "$XRAY_CONF" >/dev/null 2>&1 || return 0
+    local tmp="${XRAY_CONF}.tmp"
+    if jq '.outbounds |= map(
+            if .settings.servers then
+                . as $o | .settings = ({address: $o.settings.servers[0].address, port: $o.settings.servers[0].port}
+                    + (if $o.settings.servers[0].users[0].user then {user: $o.settings.servers[0].users[0].user, pass: $o.settings.servers[0].users[0].pass} else {} end))
+            elif .settings.vnext then
+                . as $o | .settings = ({address: $o.settings.vnext[0].address, port: $o.settings.vnext[0].port,
+                    id: $o.settings.vnext[0].users[0].id, encryption: ($o.settings.vnext[0].users[0].encryption // "none")}
+                    + (if $o.settings.vnext[0].users[0].flow then {flow: $o.settings.vnext[0].users[0].flow} else {} end))
+            else . end)' "$XRAY_CONF" > "$tmp" 2>/dev/null \
+        && jq -e . "$tmp" >/dev/null 2>&1; then
+        cp -f "$XRAY_CONF" "${XRAY_CONF}.bak"
+        mv -f "$tmp" "$XRAY_CONF"
+        if systemctl is-active --quiet proxy-xray 2>/dev/null; then
+            if systemctl restart proxy-xray >/dev/null 2>&1; then
+                ok "Xray 出站配置已迁移为新版扁平格式"
+            else
+                cp -f "${XRAY_CONF}.bak" "$XRAY_CONF"
+                systemctl restart proxy-xray >/dev/null 2>&1 || true
+                warn "Xray 出站格式迁移失败，已恢复原配置"
+            fi
+        fi
+    else
+        rm -f "$tmp"
+    fi
+}
+
 migrate_xray_ipv6_listen() {
     # 旧版 Xray 入站只监听 0.0.0.0，订阅里的 IPv6 入口节点连不上。
     # 服务器有公网 IPv6 时，把直连入站改监听 ::（双栈，IPv4 不受影响），
@@ -2374,6 +2408,7 @@ main_menu() {
     install_deps
     migrate_subscription_service
     migrate_argo_service
+    migrate_xray_outbounds_flat
     migrate_xray_ipv6_listen
 
     # 自更新后由新版脚本调用：只按当前节点重建订阅文件，不动节点配置。
