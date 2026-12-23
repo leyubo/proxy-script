@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.6"
+SCRIPT_VERSION="2.8.7"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -999,10 +999,10 @@ add_xray_xhttp_argo() {
     domain="$(printf '%s' "$domain" | tr -d '[:space:]' | sed 's#^https\?://##; s#/$##')"
     [[ -n "$domain" && "$domain" == *.* ]] || { warn "域名无效，已取消"; return 1; }
     # Argo 本地端口必须与 Cloudflare 后台 Public Hostname 的 Service 端口一致，
-    # 这里回车默认 20844（不要用 pick_port，它的回车是随机端口）。
-    read -rp "本地监听端口 [回车默认 20844，或输入指定端口]: " port
+    # 这里回车默认 2095（不要用 pick_port，它的回车是随机端口）。
+    read -rp "本地监听端口 [回车默认 2095，或输入指定端口]: " port
     port="$(printf '%s' "$port" | tr -d '[:space:]')"
-    [[ -z "$port" ]] && port=20844
+    [[ -z "$port" ]] && port=2095
     valid_port "$port" || { warn "端口无效"; return 1; }
 
     local path uuid node_json meta_json uri
@@ -1134,7 +1134,7 @@ setup_argo_tunnel() {
     fi
 
     ok "Argo 隧道服务已启动（proxy-argo），订阅链接未改变。"
-    echo "下一步：在 Cloudflare 后台给隧道加 Public Hostname（Service 填 http://localhost:20844），"
+    echo "下一步：在 Cloudflare 后台给隧道加 Public Hostname（Service 填 http://localhost:2095），"
     echo "再选菜单 10 -> 2 添加 WS Argo 备用节点。"
 }
 
@@ -2236,16 +2236,16 @@ main_menu() {
 
     while true; do
         clear 2>/dev/null || true
-        local logo_pad=$(( ($(tput cols 2>/dev/null || echo 80) - 42) / 2 ))
+        local logo_pad=$(( ($(tput cols 2>/dev/null || echo 80) - 52) / 2 ))
         [[ $logo_pad -lt 0 ]] && logo_pad=0
         local logo_spaces
         logo_spaces="$(printf '%*s' "$logo_pad" '')"
-        echo -e "${logo_spaces}[1;36m  _      ________     ___   _ ____   ___  ${NC}"
-        echo -e "${logo_spaces}[1;35m | |    |  ____\ \   / / | | |  _ \ / _ \ ${NC}"
-        echo -e "${logo_spaces}[1;33m | |    | |__   \ \_/ /| | | | |_) | | | |${NC}"
-        echo -e "${logo_spaces}[1;32m | |    |  __|   \   / | | | |  _ <| | | |${NC}"
-        echo -e "${logo_spaces}[1;34m | |____| |____   | |  | |_| | |_) | |_| |${NC}"
-        echo -e "${logo_spaces}[1;31m |______|______|  |_|   \___/|____/ \___/ ${NC}"
+        echo -e "${logo_spaces}[1;36m _        _____   __   __   _   _    ____      ___  ${NC}"
+        echo -e "${logo_spaces}[1;35m| |      |  ___|  \ \ / /  | | | |  |  _ \    / _ \ ${NC}"
+        echo -e "${logo_spaces}[1;33m| |      | |__     \ V /   | | | |  | |_) |  | | | |${NC}"
+        echo -e "${logo_spaces}[1;32m| |      |  __|     | |    | | | |  |  _ <   | | | |${NC}"
+        echo -e "${logo_spaces}[1;34m| |____  | |___     | |    | |_| |  | |_) |  | |_| |${NC}"
+        echo -e "${logo_spaces}[1;31m|______  |_____|    |_|     \___/   |____/    \___/ ${NC}"
         echo -e "${BLUE}========================================================${NC}"
         echo -e "   Proxy Manager v${SCRIPT_VERSION} (UUID 订阅 + 多用户管理)$(version_is_newer "$script_latest" "$SCRIPT_VERSION" && echo -e "  ${BRIGHT_YELLOW}← 管理脚本有更新 v${script_latest}，菜单 9 更新${NC}")"
         echo -e "${BLUE}========================================================${NC}"
