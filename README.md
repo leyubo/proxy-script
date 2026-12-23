@@ -1,4 +1,4 @@
-# Proxy Manager v2.8.11
+# Proxy Manager v2.8.12
 
 sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，生成 Clash / v2ray 订阅链接。
 
@@ -22,7 +22,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/leyubo/proxy-script/main/pro
 
 ## 功能
 
-- 一键部署全部协议，端口逐个设置（回车随机或输入指定端口），或单独设置 Hysteria2 跳跃端口区间、或单独重新输入某一个协议端口（与其余协议端口冲突时会提示重输）
+- 一键部署全部协议，端口逐个设置（回车随机或输入指定端口），也可只给 Hysteria2 设置跳跃端口区间、或只更改某一个已部署协议的端口（其他协议不重跑，冲突时会提示重输）
 - 订阅链接：有域名走 HTTPS，无域名回车用 IP HTTP 订阅
 - 多用户管理，每用户独立订阅
 - 服务端分流：WARP 出口（OpenAI / Netflix），菜单 3 可检测流媒体 / ChatGPT 解锁并验证 WARP 分流；也可接入上游住宅代理出口（SOCKS5 链式转发）

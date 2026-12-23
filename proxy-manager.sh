@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.11"
+SCRIPT_VERSION="2.8.12"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -1804,6 +1804,95 @@ delete_node() {
     ok "主节点及其关联用户、订阅 UUID 和认证凭据已删除：${label}"
 }
 
+# 读取已部署节点端口（nodes.json），不存在输出空。
+node_port_of() {
+    [[ -s "$NODES_JSON" ]] || return 0
+    jq -r --arg k "$1" '.[$k].port // empty' "$NODES_JSON" 2>/dev/null
+}
+
+# 只改某一个协议的端口：改入站端口 + nodes.json（含该协议的用户节点），
+# 凭据不变，只重启该协议所在内核，其他协议不重跑。
+change_protocol_port() {
+    local tag="$1" core="$2" new_port="$3"
+    if [[ "$core" == "xray" ]]; then
+        jq --arg t "$tag" --argjson p "$new_port" \
+            '(.inbounds[] | select(.tag == $t) | .port) = $p' "$XRAY_CONF" > "${XRAY_CONF}.tmp" \
+            && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" || return 1
+        open_firewall_port "$new_port" "tcp"
+    else
+        jq --arg t "$tag" --argjson p "$new_port" \
+            '(.inbounds[] | select(.tag == $t) | .listen_port) = $p' "$SB_CONF" > "${SB_CONF}.tmp" \
+            && mv "${SB_CONF}.tmp" "$SB_CONF" || return 1
+        if [[ "$tag" == "anytls-in" ]]; then open_firewall_port "$new_port" "tcp"; else open_firewall_port "$new_port" "udp"; fi
+    fi
+    # Hy2 改主端口时跳跃转发要指向新端口
+    if [[ "$tag" == "hy2-in" ]]; then
+        local hop_ports
+        hop_ports="$(jq -r '.["hy2-in"].ports // empty' "$NODES_JSON" 2>/dev/null)"
+        if [[ -n "$hop_ports" ]]; then
+            local ipt old_rule
+            for ipt in iptables ip6tables; do
+                while read -r old_rule; do
+                    [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
+                done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' || true)
+            done
+            iptables -t nat -A PREROUTING -p udp --dport "${hop_ports//-/:}" -j REDIRECT --to-ports "$new_port"
+            ip6tables -t nat -A PREROUTING -p udp --dport "${hop_ports//-/:}" -j REDIRECT --to-ports "$new_port" 2>/dev/null || true
+            netfilter-persistent save >/dev/null 2>&1 || true
+        fi
+    fi
+    python3 - "$NODES_JSON" "$tag" "$new_port" <<'PYEOF'
+import json, re, sys
+path, tag, new_port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+with open(path) as f:
+    nodes = json.load(f)
+for key, node in nodes.items():
+    if key == tag or node.get("base_tag") == tag:
+        node["port"] = new_port
+        if node.get("uri"):
+            node["uri"] = re.sub(r'(@(?:\[[^\]]+\]|[^:/]+)):\d+', r'\g<1>:%d' % new_port, node["uri"], count=1)
+with open(path, "w") as f:
+    json.dump(nodes, f, ensure_ascii=False)
+PYEOF
+    if [[ "$core" == "xray" ]]; then reload_xray_service || return 1; else reload_sb_service || return 1; fi
+    rebuild_subscription
+}
+
+# 只设置 Hy2 跳跃区间：清旧转发、加新转发、更新 nodes.json，Hy2 本身不重建。
+set_hy2_hop_range() {
+    local hop_range="$1" hy2_port="$2"
+    local hop_fmt="${hop_range//-/:}" ports_clash="${hop_range//:/-}"
+    local ipt old_rule
+    for ipt in iptables ip6tables; do
+        while read -r old_rule; do
+            [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
+        done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' || true)
+    done
+    open_firewall_port "$hop_fmt" "udp"
+    iptables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$hy2_port"
+    ip6tables -t nat -A PREROUTING -p udp --dport "$hop_fmt" -j REDIRECT --to-ports "$hy2_port" 2>/dev/null || true
+    netfilter-persistent save >/dev/null 2>&1 || true
+    python3 - "$NODES_JSON" "$ports_clash" <<'PYEOF'
+import json, re, sys
+path, ports = sys.argv[1], sys.argv[2]
+with open(path) as f:
+    nodes = json.load(f)
+for key, node in nodes.items():
+    if key == "hy2-in" or node.get("base_tag") == "hy2-in":
+        node["ports"] = ports
+        uri = node.get("uri", "")
+        if uri:
+            uri = re.sub(r'([?&])mport=[^&#]*&?', r'\1', uri)
+            uri = uri.replace('?&', '?').rstrip('?&')
+            sep = '&' if '?' in uri.split('#')[0] else '?'
+            base, _, frag = uri.partition('#')
+            node["uri"] = base + sep + 'mport=' + ports + ('#' + frag if frag else '')
+with open(path, "w") as f:
+    json.dump(nodes, f, ensure_ascii=False)
+PYEOF
+    rebuild_subscription
+}
+
 deploy_all_protocols() {
     local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_xhttp=20843 p_hy2=20443 p_tuic=20883 p_anytls=21483
     echo -e "\n${BLUE}--- 协议端口设置 ---${NC}"
@@ -1815,8 +1904,13 @@ deploy_all_protocols() {
     case "$port_mode" in
         4) return 2 ;;
         2)
-            # 其余协议用默认端口，只输 Hy2 跳跃区间；区间盖住其他协议端口
-            # 会把那些端口的 UDP 流量劫走，必须提示并重输。
+            # 只给已部署的 Hy2 设置跳跃区间，其他协议不重跑。
+            local hy2_port
+            hy2_port="$(node_port_of hy2-in)"
+            if [[ -z "$hy2_port" ]]; then
+                warn "Hysteria2 还没有部署，请先选 1 一键部署"
+                return 2
+            fi
             while true; do
                 read -rp "Hysteria2 跳跃端口【输入指定端口区间，如 25000:45000；输入 0 返回】: " hop_range
                 hop_range="$(printf '%s' "$hop_range" | tr -d '[:space:]')"
@@ -1828,27 +1922,26 @@ deploy_all_protocols() {
                     continue
                 fi
                 local hop_lo="${hop_range%%[: -]*}" hop_hi="${hop_range##*[: -]}" conflict=""
-                local -a other_ports=(
-                    "VLESS Vision:${p_vision}" "VLESS gRPC:${p_grpc}" "VLESS XHTTP:${p_xhttp}"
-                    "Hysteria2 主端口:${p_hy2}" "TUIC v5:${p_tuic}" "AnyTLS:${p_anytls}"
-                )
                 local entry
-                for entry in "${other_ports[@]}"; do
+                while read -r entry; do
+                    [[ -n "$entry" ]] || continue
                     if (( ${entry##*:} >= hop_lo && ${entry##*:} <= hop_hi )); then
                         conflict="${conflict} ${entry%%:*}(${entry##*:})"
                     fi
-                done
+                done < <(jq -r 'to_entries[] | select(.value.base_tag == null) | "\(.value.name):\(.value.port)"' "$NODES_JSON" 2>/dev/null)
                 if [[ -n "$conflict" ]]; then
                     warn "跳跃区间 ${hop_range} 与以下协议端口冲突:${conflict}，请换一个区间重新输入"
                     continue
                 fi
                 break
             done
-            info "Hysteria2 跳跃区间: ${hop_range}"
+            set_hy2_hop_range "$hop_range" "$hy2_port" || { warn "跳跃端口设置失败"; return 2; }
+            ok "Hysteria2 跳跃区间已设置为: ${hop_range}，刷新订阅后生效"
+            return 0
             ;;
         3)
-            # 单独重新输入某一个协议端口，其余协议用默认端口。
-            echo "请选择要重新输入端口的协议:"
+            # 只更改某一个已部署协议的端口，其他协议不重跑、凭据不变。
+            echo "请选择要更改端口的协议:"
             echo "  1. VLESS Vision"
             echo "  2. VLESS gRPC"
             echo "  3. VLESS XHTTP"
@@ -1859,15 +1952,22 @@ deploy_all_protocols() {
             local proto_choice=""
             read -rp "请选择 [0-6]: " proto_choice
             local -a proto_names=("VLESS Vision" "VLESS gRPC" "VLESS XHTTP" "Hysteria2" "TUIC v5" "AnyTLS")
-            local -a proto_vars=(p_vision p_grpc p_xhttp p_hy2 p_tuic p_anytls)
-            local -a default_ports=(443 8443 20843 20443 20883 21483)
+            local -a proto_tags=(vless-reality-vision vless-reality-grpc vless-reality-xhttp hy2-in tuic-in anytls-in)
+            local -a proto_cores=(xray xray xray singbox singbox singbox)
             if [[ ! "$proto_choice" =~ ^[1-6]$ ]]; then
                 return 2
             fi
-            local idx=$((proto_choice - 1)) input dup j
+            local idx=$((proto_choice - 1)) input dup
+            local cur_port
+            cur_port="$(node_port_of "${proto_tags[$idx]}")"
+            if [[ -z "$cur_port" ]]; then
+                warn "${proto_names[$idx]} 还没有部署，请先选 1 一键部署"
+                return 2
+            fi
             while true; do
-                read -rp "${proto_names[$idx]}端口【回车随机或输入指定端口】: " input
+                read -rp "${proto_names[$idx]}端口【当前 ${cur_port}，回车随机或输入指定端口，输入 0 返回】: " input
                 input="$(printf '%s' "$input" | tr -d '[:space:]')"
+                [[ "$input" == "0" ]] && return 2
                 if [[ -z "$input" ]]; then
                     input="$(random_free_port)"
                     info "${proto_names[$idx]} 已随机分配端口: ${input}"
@@ -1875,18 +1975,23 @@ deploy_all_protocols() {
                     warn "端口无效，请输入 1-65535 的数字，或直接回车随机"
                     continue
                 fi
-                dup=0
-                for j in "${!default_ports[@]}"; do
-                    [[ "$j" -ne "$idx" && "${default_ports[$j]}" == "$input" ]] && dup=1
-                done
-                if (( dup )); then
-                    warn "端口 ${input} 与其他协议的默认端口冲突，请换一个端口重新输入"
+                dup="$(jq -r --arg t "${proto_tags[$idx]}" --argjson p "$input" \
+                    '[to_entries[] | select(.key != $t and .value.base_tag == null and .value.port == $p) | .value.name] | join("、")' \
+                    "$NODES_JSON" 2>/dev/null)"
+                if [[ -n "$dup" ]]; then
+                    warn "端口 ${input} 与 ${dup} 的端口冲突，请换一个端口重新输入"
                     continue
                 fi
                 break
             done
-            printf -v "${proto_vars[$idx]}" '%s' "$input"
-            info "${proto_names[$idx]} 端口: ${input}"
+            if [[ "$input" == "$cur_port" ]]; then
+                info "${proto_names[$idx]} 端口未变: ${input}"
+                return 0
+            fi
+            change_protocol_port "${proto_tags[$idx]}" "${proto_cores[$idx]}" "$input" \
+                || { warn "${proto_names[$idx]} 端口更改失败"; return 2; }
+            ok "${proto_names[$idx]} 端口已更改为: ${input}，刷新订阅后生效"
+            return 0
             ;;
         *)
             # 原 1-3 合并：每个协议逐个设置，回车随机、输数字用指定端口。
