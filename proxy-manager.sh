@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.10"
+SCRIPT_VERSION="2.8.11"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -1844,17 +1844,17 @@ deploy_all_protocols() {
                 fi
                 break
             done
-            info "Hysteria2 主端口: ${p_hy2}，跳跃区间: ${hop_range}（其余协议用默认端口）"
+            info "Hysteria2 跳跃区间: ${hop_range}"
             ;;
         3)
             # 单独重新输入某一个协议端口，其余协议用默认端口。
             echo "请选择要重新输入端口的协议:"
-            echo "  1. VLESS Vision (默认 443)"
-            echo "  2. VLESS gRPC (默认 8443)"
-            echo "  3. VLESS XHTTP (默认 20843)"
-            echo "  4. Hysteria2 (默认 20443)"
-            echo "  5. TUIC v5 (默认 20883)"
-            echo "  6. AnyTLS (默认 21483)"
+            echo "  1. VLESS Vision"
+            echo "  2. VLESS gRPC"
+            echo "  3. VLESS XHTTP"
+            echo "  4. Hysteria2"
+            echo "  5. TUIC v5"
+            echo "  6. AnyTLS"
             echo "  0. 返回"
             local proto_choice=""
             read -rp "请选择 [0-6]: " proto_choice
@@ -1886,7 +1886,7 @@ deploy_all_protocols() {
                 break
             done
             printf -v "${proto_vars[$idx]}" '%s' "$input"
-            info "${proto_names[$idx]} 端口: ${input}（其余协议用默认端口）"
+            info "${proto_names[$idx]} 端口: ${input}"
             ;;
         *)
             # 原 1-3 合并：每个协议逐个设置，回车随机、输数字用指定端口。
