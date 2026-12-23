@@ -1,4 +1,4 @@
-# Proxy Manager v2.8.12
+# Proxy Manager v2.8.13
 
 sing-box & Xray 双内核代理管理脚本，一键部署 6 种主流协议，生成 Clash / v2ray 订阅链接。
 

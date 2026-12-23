@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.12"
+SCRIPT_VERSION="2.8.13"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -1942,12 +1942,13 @@ deploy_all_protocols() {
         3)
             # 只更改某一个已部署协议的端口，其他协议不重跑、凭据不变。
             echo "请选择要更改端口的协议:"
-            echo "  1. VLESS Vision"
-            echo "  2. VLESS gRPC"
-            echo "  3. VLESS XHTTP"
-            echo "  4. Hysteria2"
-            echo "  5. TUIC v5"
-            echo "  6. AnyTLS"
+            local -a list_names=("VLESS Vision" "VLESS gRPC" "VLESS XHTTP" "Hysteria2" "TUIC v5" "AnyTLS")
+            local -a list_tags=(vless-reality-vision vless-reality-grpc vless-reality-xhttp hy2-in tuic-in anytls-in)
+            local li lp
+            for li in "${!list_names[@]}"; do
+                lp="$(node_port_of "${list_tags[$li]}")"
+                echo "  $((li + 1)). ${list_names[$li]} (端口: ${lp:-未部署})"
+            done
             echo "  0. 返回"
             local proto_choice=""
             read -rp "请选择 [0-6]: " proto_choice
