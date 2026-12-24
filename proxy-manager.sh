@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.14"
+SCRIPT_VERSION="2.8.15"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -112,8 +112,18 @@ setup_short_command() {
     fi
 }
 
+secure_workdir_permissions() {
+    # nodes.json / sub.meta 含全部节点凭据与订阅 Token，工作目录只允许 root 进入
+    chmod 700 "$WORK_DIR" "$CERT_DIR" 2>/dev/null || true
+    local f
+    for f in "$NODES_JSON" "$SUB_META" "$XRAY_CONF" "$SB_CONF" "${WORK_DIR}/argo.token"; do
+        [[ -f "$f" ]] && chmod 600 "$f" 2>/dev/null || true
+    done
+}
+
 install_deps() {
     mkdir -p "$WORK_DIR" "$SUB_DIR" "$CERT_DIR" "$XRAY_ASSET_DIR"
+    secure_workdir_permissions
     touch "$LOG_FILE"
     if [[ ! -s "$NODES_JSON" ]]; then
         echo '{}' > "$NODES_JSON"
@@ -2266,10 +2276,24 @@ uninstall_proxy_manager() {
     read -rp "再次确认请输入 UNINSTALL：" confirm
     [[ "$confirm" == "UNINSTALL" ]] || { info "确认不匹配，已取消"; return 0; }
 
-    systemctl disable --now proxy-xray proxy-singbox proxy-sub >/dev/null 2>&1 || true
+    # 清理 Hy2 跳跃转发规则（只删指向本脚本 Hy2 端口的，避免误删其他程序规则）
+    local hy2_port=""
+    [[ -s "$NODES_JSON" ]] && hy2_port="$(jq -r '.[] | select(.type == "hysteria2") | .port' "$NODES_JSON" 2>/dev/null | head -n1)"
+    if [[ "$hy2_port" =~ ^[0-9]+$ ]]; then
+        local ipt old_rule
+        for ipt in iptables ip6tables; do
+            while read -r old_rule; do
+                [[ -n "$old_rule" ]] && $ipt -t nat -D PREROUTING $old_rule 2>/dev/null || true
+            done < <($ipt -t nat -S PREROUTING 2>/dev/null | sed -n 's/^-A PREROUTING //p' | grep -- '--dport' | grep -i 'REDIRECT' | grep -E -- "--to-ports ${hy2_port}($| )" || true)
+        done
+        netfilter-persistent save >/dev/null 2>&1 || true
+    fi
+
+    systemctl disable --now proxy-xray proxy-singbox proxy-sub proxy-argo >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/proxy-xray.service \
           /etc/systemd/system/proxy-singbox.service \
-          /etc/systemd/system/proxy-sub.service
+          /etc/systemd/system/proxy-sub.service \
+          /etc/systemd/system/proxy-argo.service
     systemctl daemon-reload >/dev/null 2>&1 || true
 
     local current_cron
@@ -2281,7 +2305,8 @@ uninstall_proxy_manager() {
 
     if [[ "$mode" == "2" ]]; then
         rm -rf "$WORK_DIR"
-        rm -f "$XRAY_BIN" "$SB_BIN"
+        rm -f "$XRAY_BIN" "$SB_BIN" /usr/local/bin/cloudflared \
+              /etc/letsencrypt/renewal-hooks/deploy/restart-proxy-sub
         rm -rf "$XRAY_ASSET_DIR"
         rm -f "$LOG_FILE"
         info "已删除 Proxy Manager 配置、节点订阅、证书及 Xray/sing-box 程序。"
