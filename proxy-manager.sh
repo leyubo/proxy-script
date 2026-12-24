@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.15"
+SCRIPT_VERSION="2.8.16"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -1305,7 +1305,7 @@ add_xray_reality_vision() {
         port="${2:-443}"; sni="$(random_sni)"
     else
         pick_port 443; port="$PICKED_PORT"
-        read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
+        read -rp "SNI 伪装域名 [回车随机]: " sni; [[ -z "$sni" ]] && sni="$(random_sni)"
     fi
     valid_port "$port" || { warn "端口无效"; return 1; }
     check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
@@ -1349,7 +1349,7 @@ add_xray_reality_grpc() {
         port="${2:-8443}"; sni="$(random_sni)"
     else
         pick_port 8443; port="$PICKED_PORT"
-        read -rp "SNI 伪装域名 [默认 www.apple.com]: " sni; sni="${sni:-www.apple.com}"
+        read -rp "SNI 伪装域名 [回车随机]: " sni; [[ -z "$sni" ]] && sni="$(random_sni)"
     fi
     valid_port "$port" || { warn "端口无效"; return 1; }
     check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
@@ -1395,7 +1395,7 @@ add_xray_reality_xhttp() {
         port="${2:-20843}"; sni="$(random_sni)"
     else
         pick_port 20843; port="$PICKED_PORT"
-        read -rp "SNI 伪装域名 [默认 www.microsoft.com]: " sni; sni="${sni:-www.microsoft.com}"
+        read -rp "SNI 伪装域名 [回车随机]: " sni; [[ -z "$sni" ]] && sni="$(random_sni)"
     fi
     valid_port "$port" || { warn "端口无效"; return 1; }
     check_port_available "$port" || { warn "端口 ${port} 已被占用"; return 1; }
@@ -1903,16 +1903,47 @@ PYEOF
     rebuild_subscription
 }
 
+# 读取已部署节点伪装域名（nodes.json），不存在输出空。
+node_sni_of() {
+    [[ -s "$NODES_JSON" ]] || return 0
+    jq -r --arg k "$1" '.[$k].sni // empty' "$NODES_JSON" 2>/dev/null
+}
+
+# 只改某一个 REALITY 协议的伪装域名：改入站 dest/serverNames + nodes.json
+# （含该协议的用户节点），端口和凭据不变，其他协议不重跑。
+change_protocol_sni() {
+    local tag="$1" new_sni="$2"
+    jq --arg t "$tag" --arg s "$new_sni" \
+        '(.inbounds[] | select(.tag == $t) | .streamSettings.realitySettings) |= (.dest = ($s + ":443") | .serverNames = [$s])' \
+        "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" || return 1
+    python3 - "$NODES_JSON" "$tag" "$new_sni" <<'PYEOF'
+import json, re, sys
+path, tag, new_sni = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path) as f:
+    nodes = json.load(f)
+for key, node in nodes.items():
+    if key == tag or node.get("base_tag") == tag:
+        node["sni"] = new_sni
+        if node.get("uri"):
+            node["uri"] = re.sub(r'([?&])sni=[^&#]*', r'\g<1>sni=' + new_sni, node["uri"], count=1)
+with open(path, "w") as f:
+    json.dump(nodes, f, ensure_ascii=False)
+PYEOF
+    reload_xray_service || return 1
+    rebuild_subscription
+}
+
 deploy_all_protocols() {
     local hop_range="" port_mode="" p_vision=443 p_grpc=8443 p_xhttp=20843 p_hy2=20443 p_tuic=20883 p_anytls=21483
     echo -e "\n${BLUE}--- 协议端口设置 ---${NC}"
     echo "  1. 设置协议端口"
     echo "  2. Hysteria2 设置跳跃端口"
     echo "  3. 更改协议端口"
-    echo "  4. 返回"
-    read -rp "请选择 [1-4，默认 1]: " port_mode
+    echo "  4. 更改伪装域名"
+    echo "  5. 返回"
+    read -rp "请选择 [1-5，默认 1]: " port_mode
     case "$port_mode" in
-        4) return 2 ;;
+        5) return 2 ;;
         2)
             # 只给已部署的 Hy2 设置跳跃区间，其他协议不重跑。
             local hy2_port
@@ -2002,6 +2033,49 @@ deploy_all_protocols() {
             change_protocol_port "${proto_tags[$idx]}" "${proto_cores[$idx]}" "$input" \
                 || { warn "${proto_names[$idx]} 端口更改失败"; return 2; }
             ok "${proto_names[$idx]} 端口已更改为: ${input}，刷新订阅后生效"
+            return 0
+            ;;
+        4)
+            # 只更改某一个已部署 REALITY 协议的伪装域名，其他协议不重跑。
+            echo "请选择要更改伪装域名的协议:"
+            local -a sni_names=("VLESS Vision" "VLESS gRPC" "VLESS XHTTP")
+            local -a sni_tags=(vless-reality-vision vless-reality-grpc vless-reality-xhttp)
+            local si cur_sni
+            for si in "${!sni_names[@]}"; do
+                cur_sni="$(node_sni_of "${sni_tags[$si]}")"
+                echo "  $((si + 1)). ${sni_names[$si]} (伪装域名: ${cur_sni:-未部署})"
+            done
+            echo "  0. 返回"
+            local sni_choice=""
+            read -rp "请选择 [0-3]: " sni_choice
+            if [[ ! "$sni_choice" =~ ^[1-3]$ ]]; then
+                return 2
+            fi
+            local sidx=$((sni_choice - 1)) new_sni=""
+            cur_sni="$(node_sni_of "${sni_tags[$sidx]}")"
+            if [[ -z "$cur_sni" ]]; then
+                warn "${sni_names[$sidx]} 还没有部署，请先选 1 一键部署"
+                return 2
+            fi
+            while true; do
+                read -rp "SNI 伪装域名 [回车随机]: " new_sni
+                new_sni="$(printf '%s' "$new_sni" | tr -d '[:space:]')"
+                if [[ -z "$new_sni" ]]; then
+                    new_sni="$(random_sni)"
+                    info "${sni_names[$sidx]} 已随机分配伪装域名: ${new_sni}"
+                elif [[ ! "$new_sni" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+                    warn "域名格式无效，请重新输入，或直接回车随机"
+                    continue
+                fi
+                break
+            done
+            if [[ "$new_sni" == "$cur_sni" ]]; then
+                info "${sni_names[$sidx]} 伪装域名未变: ${new_sni}"
+                return 0
+            fi
+            change_protocol_sni "${sni_tags[$sidx]}" "$new_sni" \
+                || { warn "${sni_names[$sidx]} 伪装域名更改失败"; return 2; }
+            ok "${sni_names[$sidx]} 伪装域名已更改为: ${new_sni}，刷新订阅后生效"
             return 0
             ;;
         *)
