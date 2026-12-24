@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.16"
+SCRIPT_VERSION="2.8.17"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -77,7 +77,7 @@ install_self_copy() {
         local tmp_script=""
         tmp_script="$(mktemp)"
         if command -v curl >/dev/null 2>&1 \
-            && curl -fsSL --max-time 30 --retry 2 "$SCRIPT_URL" -o "$tmp_script" \
+            && curl -fsL --max-time 30 --retry 3 --retry-delay 2 "$SCRIPT_URL" -o "$tmp_script" \
             && [[ $(wc -c < "$tmp_script") -gt 20000 ]] && bash -n "$tmp_script"; then
             install -m 755 "$tmp_script" "$SCRIPT_PATH" 2>/dev/null || true
         else
@@ -2280,7 +2280,7 @@ self_update() {
         return 0
     fi
     local tmp_script; tmp_script="$(mktemp)"
-    if curl -fsSL --max-time 30 --retry 2 "$SCRIPT_URL" -o "$tmp_script" && [[ $(wc -c < "$tmp_script") -gt 20000 ]] && bash -n "$tmp_script"; then
+    if curl -fsL --max-time 30 --retry 3 --retry-delay 2 "$SCRIPT_URL" -o "$tmp_script" && [[ $(wc -c < "$tmp_script") -gt 20000 ]] && bash -n "$tmp_script"; then
         if [[ -f "$SCRIPT_PATH" ]]; then cp -a "$SCRIPT_PATH" "${SCRIPT_PATH}.bak.$(date +%Y%m%d%H%M%S)"; fi
         install -m 755 "$tmp_script" "$SCRIPT_PATH"
         ok "脚本已更新；旧版本已备份"
