@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.18"
+SCRIPT_VERSION="2.8.19"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -583,7 +583,7 @@ for n in nodes:
         f.write(build_clash_yaml([n]))
 
 # 为每个额外用户生成独立订阅目录，目录名为用户设置的订阅 UUID。
-# 同一用户可能有多个协议节点（菜单 4 选 A），且每个直连节点还有 IPv6 副本，
+# 同一用户可能有多个协议节点（菜单 4 选 7），且每个直连节点还有 IPv6 副本，
 # 必须按 sub_uuid 分组整组写入，逐个写会互相覆盖、最后只剩一个节点。
 user_nodes = {}
 for n in nodes:
@@ -1658,9 +1658,9 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
     echo "  4. Hysteria2"
     echo "  5. TUIC v5"
     echo "  6. AnyTLS"
-    echo "  A. 六个协议一起添加（汇总）"
+    echo "  7. 六个协议一起添加（汇总）"
     echo "  0. 返回"
-    read -rp "请选择协议编号 [0-6，回车默认 A 六个一起]: " proto_choice
+    read -rp "请选择协议编号 [0-7，回车默认 7 六个一起]: " proto_choice
     local -a base_tags=()
     case "$proto_choice" in
         1) base_tags=("vless-reality-vision") ;;
@@ -1669,7 +1669,7 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
         4) base_tags=("hy2-in") ;;
         5) base_tags=("tuic-in") ;;
         6) base_tags=("anytls-in") ;;
-        A|a|"") base_tags=("vless-reality-vision" "vless-reality-grpc" "vless-reality-xhttp" "hy2-in" "tuic-in" "anytls-in") ;;
+        7|"") base_tags=("vless-reality-vision" "vless-reality-grpc" "vless-reality-xhttp" "hy2-in" "tuic-in" "anytls-in") ;;
         0) return 0 ;;
         *) warn "编号无效"; return 1 ;;
     esac
@@ -1708,20 +1708,29 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
 delete_node() {
     [[ -s "$NODES_JSON" ]] || { warn "当前没有任何节点"; return 0; }
     local -a tags=()
-    mapfile -t tags < <(jq -r 'keys[]' "$NODES_JSON")
+    # 按用户分组排序：管理员（无 user_label）在前，其余按用户名，组内按协议顺序。
+    mapfile -t tags < <(jq -r '
+        def proto_order: {"vless-vision":1,"vless-grpc":2,"vless-xhttp":3,"hysteria2":4,"tuic":5,"anytls":6}[.type] // 9;
+        to_entries
+        | sort_by([(.value.user_label // ""), (.value | proto_order), .key])
+        | .[].key' "$NODES_JSON")
     ((${#tags[@]} > 0)) || { warn "当前没有任何节点"; return 0; }
     echo -e "\n${BLUE}--- 选择要删除的节点 / 用户 ---${NC}"
-    local i tag label
+    local i tag label owner cur_owner="__none__"
     for i in "${!tags[@]}"; do
         tag="${tags[$i]}"
+        owner="$(jq -r --arg k "$tag" '.[$k].user_label // "管理员"' "$NODES_JSON")"
+        if [[ "$owner" != "$cur_owner" ]]; then
+            echo -e "${BLUE}[${owner}]${NC}"
+            cur_owner="$owner"
+        fi
         label="$(jq -r --arg k "$tag" '.[$k].name // $k' "$NODES_JSON")"
         printf '  %2d. %-28s %s\n' "$((i+1))" "$label" "[$tag]"
     done
-    echo "  A. 删除全部协议节点（六个一起）"
     echo "  U. 按用户名删除（该用户全部协议）"
     echo "  0. 返回"
     local choice del_tag confirm
-    read -rp "请选择编号 [0-${#tags[@]} / A / U]: " choice
+    read -rp "请选择编号 [0-${#tags[@]} / U]: " choice
     if [[ "$choice" == "U" || "$choice" == "u" ]]; then
         local -a users=()
         mapfile -t users < <(jq -r '[.[] | .user_label // empty] | unique[]' "$NODES_JSON")
@@ -1756,22 +1765,6 @@ delete_node() {
         return 0
     fi
     [[ "$choice" == "0" || -z "$choice" ]] && return 0
-    if [[ "$choice" == "A" || "$choice" == "a" ]]; then
-        read -rp "确认删除全部协议节点及关联用户？输入 y 确认: " confirm
-        [[ "$confirm" == "y" || "$confirm" == "Y" ]] || { info "已取消"; return 0; }
-        if [[ -s "$XRAY_CONF" ]]; then
-            jq '.inbounds = []' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF"
-            reload_xray_service || true
-        fi
-        if [[ -s "$SB_CONF" ]]; then
-            jq '.inbounds = []' "$SB_CONF" > "${SB_CONF}.tmp" && mv "${SB_CONF}.tmp" "$SB_CONF"
-            reload_sb_service || true
-        fi
-        echo '{}' > "$NODES_JSON"
-        rebuild_subscription
-        ok "全部协议节点已删除"
-        return 0
-    fi
     [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#tags[@]} )) || { warn "编号无效"; return 1; }
     del_tag="${tags[$((choice-1))]}"
     label="$(jq -r --arg k "$del_tag" '.[$k].name // $k' "$NODES_JSON")"
