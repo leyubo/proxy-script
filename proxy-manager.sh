@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.17"
+SCRIPT_VERSION="2.8.18"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -262,6 +262,7 @@ import sys
 nodes_file = sys.argv[1]
 out_dir = sys.argv[2]
 server_ipv6 = sys.argv[3] if len(sys.argv) > 3 else ""
+ipv6_strategy = sys.argv[4] if len(sys.argv) > 4 else "priority"
 
 if not os.path.exists(nodes_file) or os.path.getsize(nodes_file) == 0:
     sys.exit(0)
@@ -274,7 +275,7 @@ nodes = list(data.values())
 # IPv6 入口副本：服务器有公网 IPv6 时，每个直连节点多生成一个 IPv6 入口版本，
 # 客户端自动选择组测延迟择优；接入网没有 IPv6 时该节点测不通、自动跳过。
 # Argo 节点走域名，不生成副本。
-if server_ipv6 and ":" in server_ipv6:
+if ipv6_strategy != "off" and server_ipv6 and ":" in server_ipv6:
     extra = []
     for n in nodes:
         if "argo" in n.get("type", "") or ":" in str(n.get("server", "")):
@@ -451,7 +452,8 @@ def build_clash_yaml(node_list):
     name_lines = "\n".join(f"      - {q(nm)}" for nm in names)
     # 有 IPv6 入口节点时加故障转移：优先 IPv6 组，接入网无 IPv6 测不通自动切自动选择。
     ipv6_names = [nm for nm in names if nm.startswith("IPv6-")]
-    if ipv6_names:
+    auto_names = names
+    if ipv6_names and ipv6_strategy == "priority":
         ipv6_lines = "\n".join(f"      - {q(nm)}" for nm in ipv6_names)
         extra_groups = f"""
   - name: "IPv6自动选择"
@@ -473,9 +475,11 @@ def build_clash_yaml(node_list):
       - "自动选择"
 """
         manual_first = '      - "故障转移"\n      - "自动选择"'
+        auto_names = [nm for nm in names if not nm.startswith("IPv6-")] or names
     else:
         extra_groups = ""
         manual_first = '      - "自动选择"' 
+    auto_lines = "\n".join(f"      - {q(nm)}" for nm in auto_names)
     return f"""# Proxy Manager v2.6 自动生成
 mixed-port: 7890
 allow-lan: false
@@ -516,7 +520,7 @@ proxy-groups:{extra_groups}
     tolerance: 50
     lazy: false
     proxies:
-{name_lines}
+{auto_lines}
 
   - name: "负载均衡"
     type: load-balance
@@ -918,7 +922,16 @@ rebuild_subscription() {
     rm -rf "${SUB_DIR}/${SUB_TOKEN}/user"
     local server_ipv6
     server_ipv6="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/ {split($2,a,"/"); print a[1]; exit}')"
-    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}" "$server_ipv6" || return 1
+    # IPv6 入口策略：老用户未设置时保持原行为（IPv6 优先），新装默认关闭。
+    if [[ -z "${IPV6_STRATEGY:-}" ]]; then
+        if [[ -s "$NODES_JSON" ]] && jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1; then
+            IPV6_STRATEGY="priority"
+        else
+            IPV6_STRATEGY="off"
+        fi
+        printf 'IPV6_STRATEGY=%s\n' "$IPV6_STRATEGY" >> "$SUB_META"
+    fi
+    python3 "$GEN_SUB_PY" "$NODES_JSON" "${SUB_DIR}/${SUB_TOKEN}" "$server_ipv6" "$IPV6_STRATEGY" || return 1
     # 记录生成订阅所用的脚本版本，进菜单时据此判断模板是否需要同步。
     sed -i '/^SUB_TEMPLATE_VERSION=/d' "$SUB_META"
     printf 'SUB_TEMPLATE_VERSION=%s\n' "$SCRIPT_VERSION" >> "$SUB_META"
@@ -2136,8 +2149,9 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
     echo "3. 流媒体 / ChatGPT 解锁检测"
     echo "4. 上游住宅代理出口（SOCKS5 链式转发）"
     echo "5. 关闭住宅代理出口（恢复直连）"
+    echo "6. IPv6 入口策略"
     echo "0. 返回"
-    read -rp "请选择 [0-5]: " rc
+    read -rp "请选择 [0-6]: " rc
     case "$rc" in
         1)
             local wp=""
@@ -2256,8 +2270,60 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             [[ -s "$XRAY_CONF" ]] && jq '.outbounds = [.outbounds[] | select(.tag != "residential-out")] | .routing.rules = [.routing.rules[] | select(.outboundTag != "residential-out")]' "$XRAY_CONF" > "${XRAY_CONF}.tmp" && mv "${XRAY_CONF}.tmp" "$XRAY_CONF" && reload_xray_service || true
             ok "住宅代理出口已关闭，恢复直连"
             ;;
+        6) ipv6_strategy_menu ;;
         0|"") return 0 ;;
         *) warn "编号无效" ;;
+    esac
+}
+
+ipv6_strategy_menu() {
+    ensure_sub_meta
+    unset IPV6_STRATEGY
+    source "$SUB_META"
+    local cur="${IPV6_STRATEGY:-}"
+    if [[ -z "$cur" ]]; then
+        if [[ -s "$NODES_JSON" ]] && jq -e 'type == "object" and length > 0' "$NODES_JSON" >/dev/null 2>&1; then
+            cur="priority"
+        else
+            cur="off"
+        fi
+    fi
+    local cur_label
+    case "$cur" in
+        priority) cur_label="IPv6 优先" ;;
+        latency) cur_label="按延迟自动选择" ;;
+        *) cur_label="关闭" ;;
+    esac
+    echo -e "\n${BLUE}--- IPv6 入口策略（当前: ${cur_label}）---${NC}"
+    echo "  1. IPv6 优先（故障转移，IPv6 断了自动切 IPv4）"
+    echo "  2. 按延迟自动选择（IPv4、IPv6 一起测速，谁快用谁）"
+    echo "  3. 关闭 IPv6 入口（只用 IPv4 节点）"
+    echo "  0. 返回"
+    local choice=""
+    read -rp "请选择 [0-3]: " choice
+    local new_strategy=""
+    case "$choice" in
+        1) new_strategy="priority" ;;
+        2) new_strategy="latency" ;;
+        3) new_strategy="off" ;;
+        *) return 0 ;;
+    esac
+    if [[ "$new_strategy" != "off" ]]; then
+        local server_ipv6
+        server_ipv6="$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/ {split($2,a,"/"); print a[1]; exit}')"
+        if [[ -z "$server_ipv6" ]]; then
+            warn "本机没有公网 IPv6，无法开启 IPv6 入口，保持当前策略"
+            return 0
+        fi
+    fi
+    sed -i '/^IPV6_STRATEGY=/d' "$SUB_META"
+    printf 'IPV6_STRATEGY=%s\n' "$new_strategy" >> "$SUB_META"
+    IPV6_STRATEGY="$new_strategy"
+    rebuild_subscription || { warn "订阅重建失败"; return 1; }
+    case "$new_strategy" in
+        priority) ok "IPv6 入口策略已设为 IPv6 优先，刷新订阅后在手动选择里选「故障转移」" ;;
+        latency) ok "IPv6 入口策略已设为按延迟自动选择，刷新订阅后在手动选择里选「自动选择」" ;;
+        off) ok "IPv6 入口已关闭，刷新订阅后只剩 IPv4 节点" ;;
     esac
 }
 
