@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.20"
+SCRIPT_VERSION="2.8.21"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -2155,7 +2155,12 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             valid_port "$wp" || { warn "端口无效"; return 1; }
             if ! command -v warp-cli >/dev/null 2>&1; then
                 info "正在安装 Cloudflare WARP..."
-                curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg >>"$LOG_FILE" 2>&1
+                # 最小化系统可能没有 gpg，密钥生成失败会让 apt 静默忽略该源，
+                # 最后只报"找不到包"；先确保 gnupg 在，密钥失败直接报错。
+                command -v gpg >/dev/null 2>&1 || apt-get install -y -qq gnupg >>"$LOG_FILE" 2>&1
+                if ! curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg >>"$LOG_FILE" 2>&1; then
+                    warn "WARP 源签名密钥下载/生成失败，查看日志: ${LOG_FILE}"; return 1
+                fi
                 local codename; codename="$(. /etc/os-release; echo "${VERSION_CODENAME:-bookworm}")"
                 echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ ${codename} main" > /etc/apt/sources.list.d/cloudflare-client.list
                 apt-get update -qq >>"$LOG_FILE" 2>&1 && apt-get install -y -qq cloudflare-warp >>"$LOG_FILE" 2>&1
