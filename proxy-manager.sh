@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.19"
+SCRIPT_VERSION="2.8.20"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -563,13 +563,16 @@ rules:
   - MATCH,手动选择
 """
 
-all_uris = "\n".join(n["uri"] for n in nodes if n.get("uri"))
+# 主订阅只含管理员节点；添加用户的节点只进各自的 user/<uuid>/ 订阅，
+# 否则管理员自己的自动选择组会混入并可能选到别人的节点。
+admin_nodes = [n for n in nodes if not n.get("user_label")]
+all_uris = "\n".join(n["uri"] for n in admin_nodes if n.get("uri"))
 all_b64 = base64.b64encode((all_uris + "\n").encode("utf-8")).decode("ascii") if all_uris else ""
 with open(os.path.join(out_dir, "v2ray.txt"), "w", encoding="utf-8") as f:
     f.write(all_b64)
 
 with open(os.path.join(out_dir, "clash.yaml"), "w", encoding="utf-8") as f:
-    f.write(build_clash_yaml(nodes))
+    f.write(build_clash_yaml(admin_nodes))
 
 for n in nodes:
     # IPv6 副本与原节点同 tag，不能写 single/，否则会覆盖原节点的单节点订阅。
