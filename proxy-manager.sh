@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.22"
+SCRIPT_VERSION="2.8.23"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -2718,14 +2718,16 @@ main_menu() {
                 echo "1. 配置 Argo 隧道 + WS 备用节点（输 Token 后建节点）"
                 echo "2. 删除 Argo（备用节点 / 隧道服务）"
                 echo "3. 订阅走 Argo 隧道域名（可选，与备用节点独立）"
-                read -rp "请选择 [1-3]: " argo_choice
+                echo "4. 返回"
+                read -rp "请选择 [1-4]: " argo_choice
                 case "$argo_choice" in
-                    1) setup_argo_tunnel && add_xray_xhttp_argo ;;
-                    2) delete_argo ;;
-                    3) setup_argo_subscription_domain ;;
-                    *) warn "编号无效" ;;
+                    1) setup_argo_tunnel && add_xray_xhttp_argo; pause_back ;;
+                    2) delete_argo; pause_back ;;
+                    3) setup_argo_subscription_domain; pause_back ;;
+                    4) ;;
+                    *) warn "编号无效"; pause_back ;;
                 esac
-                pause_back ;;
+                ;;
             0) exit 0 ;;
             *) warn "请输入 0-10"; sleep 1 ;;
         esac
