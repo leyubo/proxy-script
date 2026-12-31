@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.21"
+SCRIPT_VERSION="2.8.22"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -1661,9 +1661,9 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
     echo "  4. Hysteria2"
     echo "  5. TUIC v5"
     echo "  6. AnyTLS"
-    echo "  7. 六个协议一起添加（汇总）"
+    echo "  7. 添加全部协议"
     echo "  0. 返回"
-    read -rp "请选择协议编号 [0-7，回车默认 7 六个一起]: " proto_choice
+    read -rp "请选择协议编号 [0-7，回车默认 7 添加全部协议]: " proto_choice
     local -a base_tags=()
     case "$proto_choice" in
         1) base_tags=("vless-reality-vision") ;;
