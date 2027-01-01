@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.23"
+SCRIPT_VERSION="2.8.24"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -968,9 +968,9 @@ print_all_sub_links() {
     else
         echo -e "${YELLOW}提示：当前使用 IP HTTP 订阅（明文），链接不要泄露；有域名可绑定域名走 HTTPS。${NC}\n"
     fi
-    echo -e "${BLUE}[聚合 - Clash Verge Rev / Mihomo]${NC}"
+    echo -e "${BLUE}[聚合 - Clash Verge Rev/Mihomo]${NC}"
     echo -e "${YELLOW}${base_url}/${ADMIN_SUB_UUID}/clash.yaml${NC}\n"
-    echo -e "${BLUE}[聚合 - v2rayN / v2rayNG / Shadowrocket]${NC}"
+    echo -e "${BLUE}[聚合 - v2rayN/v2rayNG/Shadowrocket]${NC}"
     echo -e "${YELLOW}${base_url}/${ADMIN_SUB_UUID}/v2ray.txt${NC}\n"
 
     if [[ -s "$NODES_JSON" ]]; then
@@ -1678,7 +1678,7 @@ ${BLUE}--- 选择要添加用户的协议 ---${NC}"
     esac
 
     local display_name
-    read -rp "请输入该用户名称（例如 Alice / 张三）: " display_name
+    read -rp "请输入该用户名称（例如 Alice/张三）: " display_name
     display_name="$(printf '%s' "$display_name" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
     [[ -n "$display_name" ]] || { warn "用户名称不能为空"; return 1; }
 
@@ -1718,7 +1718,7 @@ delete_node() {
         | sort_by([(.value.user_label // ""), (.value | proto_order), .key])
         | .[].key' "$NODES_JSON")
     ((${#tags[@]} > 0)) || { warn "当前没有任何节点"; return 0; }
-    echo -e "\n${BLUE}--- 选择要删除的节点 / 用户 ---${NC}"
+    echo -e "\n${BLUE}--- 选择要删除的节点/用户 ---${NC}"
     local i tag label owner cur_owner="__none__"
     for i in "${!tags[@]}"; do
         tag="${tags[$i]}"
@@ -1733,7 +1733,7 @@ delete_node() {
     echo "  U. 按用户名删除（该用户全部协议）"
     echo "  0. 返回"
     local choice del_tag confirm
-    read -rp "请选择编号 [0-${#tags[@]} / U]: " choice
+    read -rp "请选择编号 [0-${#tags[@]}/U]: " choice
     if [[ "$choice" == "U" || "$choice" == "u" ]]; then
         local -a users=()
         mapfile -t users < <(jq -r '[.[] | .user_label // empty] | unique[]' "$NODES_JSON")
@@ -2140,9 +2140,9 @@ deploy_all_protocols() {
 add_domain_routing() {
     echo -e "
 ${BLUE}--- 服务端分流规则管理 ---${NC}"
-    echo "1. 接入 WARP（自动安装，OpenAI / Netflix 分流）"
+    echo "1. 接入 WARP（自动安装，OpenAI/Netflix 分流）"
     echo "2. 关闭 WARP 分流"
-    echo "3. 流媒体 / ChatGPT 解锁检测"
+    echo "3. 流媒体/ChatGPT 解锁检测"
     echo "4. 上游住宅代理出口（SOCKS5 链式转发）"
     echo "5. 关闭住宅代理出口（恢复直连）"
     echo "6. IPv6 入口策略"
@@ -2216,12 +2216,12 @@ ${BLUE}--- 服务端分流规则管理 ---${NC}"
             if [[ -n "$warp_port" ]]; then
                 echo "WARP 分流验证（SOCKS5 127.0.0.1:${warp_port}）..."
                 if [[ -s "$SB_CONF" ]] && jq -e '.route.rules[]? | select(.outbound=="warp-out")' "$SB_CONF" >/dev/null 2>&1; then
-                    echo "  sing-box 分流规则: 已写入 (OpenAI / Netflix)"
+                    echo "  sing-box 分流规则: 已写入 (OpenAI/Netflix)"
                 else
                     echo "  sing-box 分流规则: 未写入"
                 fi
                 if [[ -s "$XRAY_CONF" ]] && jq -e '.routing.rules[]? | select(.outboundTag=="warp-out")' "$XRAY_CONF" >/dev/null 2>&1; then
-                    echo "  Xray 分流规则: 已写入 (OpenAI / Netflix)"
+                    echo "  Xray 分流规则: 已写入 (OpenAI/Netflix)"
                 else
                     echo "  Xray 分流规则: 未写入"
                 fi
@@ -2642,12 +2642,12 @@ main_menu() {
         echo -e "  2. 查看订阅链接 (HTTPS)"
         echo -e "  3. 分流和解锁检测"
         echo -e "  4. 添加用户（多人共用服务器时使用）"
-        echo -e "  5. 删除用户 / 节点"
-        echo -e "  6. 立即更新 Xray / sing-box 内核 & 脚本"
-        echo -e "  7. 开启 BBR / 开启每日自动更新"
-        echo -e "  8. 卸载脚本 / 代理服务"
+        echo -e "  5. 删除用户/节点"
+        echo -e "  6. 立即更新xray/sing-box内核"
+        echo -e "  7. 开启 BBR/开启每日自动更新"
+        echo -e "  8. 卸载脚本/代理服务"
         echo -e "  9. 仅更新管理脚本（保留节点和配置）"
-        echo -e " 10. Argo 固定隧道 / WS 备用节点"
+        echo -e " 10. Argo 固定隧道/WS 备用节点"
         echo -e "  0. 退出"
         echo -e "${BLUE}========================================================${NC}"
         local xray_ver sb_ver xray_state sb_state os_name ipv4 ipv6
@@ -2710,13 +2710,13 @@ main_menu() {
             3) add_domain_routing; pause_back ;;
             4) add_extra_user; pause_back ;;
             5) delete_node; pause_back ;;
-            6) install_or_update_xray || true; install_or_update_singbox || true; self_update || true; pause_back ;;
+            6) install_or_update_xray || true; install_or_update_singbox || true; pause_back ;;
             7) enable_bbr; setup_auto_update_cron; setup_health_check_cron; pause_back ;;
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
             10)
                 echo "1. 配置 Argo 隧道 + WS 备用节点（输 Token 后建节点）"
-                echo "2. 删除 Argo（备用节点 / 隧道服务）"
+                echo "2. 删除 Argo（备用节点/隧道服务）"
                 echo "3. 订阅走 Argo 隧道域名（可选，与备用节点独立）"
                 echo "4. 返回"
                 read -rp "请选择 [1-4]: " argo_choice
