@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.27"
+SCRIPT_VERSION="2.8.28"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -2684,9 +2684,13 @@ main_menu() {
     fi
 
     if [[ "${1:-}" == "--auto-update" ]]; then
-        install_or_update_xray || true
-        install_or_update_singbox || true
-        self_update || true
+        if [[ -f "${WORK_DIR}/kernel.lock" ]]; then
+            echo "[$(date '+%F %T')] 内核已锁定，跳过内核自动更新" >> "$LOG_FILE"
+        else
+            install_or_update_xray || echo "[$(date '+%F %T')] Xray 自动更新失败" >> "$LOG_FILE"
+            install_or_update_singbox || echo "[$(date '+%F %T')] sing-box 自动更新失败" >> "$LOG_FILE"
+        fi
+        self_update || echo "[$(date '+%F %T')] 脚本自更新失败" >> "$LOG_FILE"
         exit 0
     fi
 
@@ -2784,8 +2788,8 @@ main_menu() {
                     base_url="http://$(format_uri_host "$sub_host"):${SUB_PORT}"
                 fi
                 echo -e "${GREEN}聚合订阅:${NC}"
-                echo -e "  Clash: ${base_url}/${ADMIN_SUB_UUID}/clash.yaml"
-                echo -e "  v2ray: ${base_url}/${ADMIN_SUB_UUID}/v2ray.txt"
+                echo -e "  Clash: ${base_url}/********/clash.yaml（完整链接菜单 2 查看）"
+                echo -e "  v2ray: ${base_url}/********/v2ray.txt"
                 echo -e "${BLUE}========================================================${NC}"
             fi
         fi
@@ -2797,8 +2801,19 @@ main_menu() {
             3) add_domain_routing; pause_back ;;
             4) add_extra_user; pause_back ;;
             5) delete_node; pause_back ;;
-            6) install_or_update_xray || true; install_or_update_singbox || true; pause_back ;;
-            7) enable_bbr; setup_auto_update_cron; setup_health_check_cron; pause_back ;;
+            6) install_or_update_xray || warn "Xray 更新失败，旧版未动"; install_or_update_singbox || warn "sing-box 更新失败，旧版未动"; pause_back ;;
+            7)
+                echo "1. 开启 BBR/开启每日自动更新"
+                if [[ -f "${WORK_DIR}/kernel.lock" ]]; then echo "2. 解锁内核版本（当前已锁定，每日自动更新跳过内核）"; else echo "2. 锁定内核版本（每日自动更新跳过内核，手动菜单 6 仍可更新）"; fi
+                echo "0. 返回"
+                read -rp "请选择 [0-2，默认 1]: " bbr_choice
+                case "${bbr_choice:-1}" in
+                    1) enable_bbr; setup_auto_update_cron; setup_health_check_cron ;;
+                    2) if [[ -f "${WORK_DIR}/kernel.lock" ]]; then rm -f "${WORK_DIR}/kernel.lock"; ok "内核已解锁"; else touch "${WORK_DIR}/kernel.lock"; ok "内核已锁定，每日自动更新将跳过内核"; fi ;;
+                    0) ;;
+                    *) warn "无效编号" ;;
+                esac
+                pause_back ;;
             8) uninstall_proxy_manager ;;
             9) self_update; pause_back ;;
             10)
