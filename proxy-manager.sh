@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.25"
+SCRIPT_VERSION="2.8.26"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -674,12 +674,14 @@ class SubHandler(BaseHTTPRequestHandler):
         elif len(parts) >= 2 and parts[0] == legacy_token and all(x not in ("", ".", "..") for x in parts):
             target = os.path.join(base_dir, *parts)
         if not target:
+            self._access_log(404, "-")
             self.send_error(404, "Not Found"); return
         full_path = os.path.realpath(target)
         # 允许管理员聚合订阅文件直接位于 legacy_root 根目录，
         # 同时仍限制所有目标必须位于 legacy_root 内，防止目录穿越。
         if not (full_path == legacy_root or full_path.startswith(legacy_root + os.sep)) or not os.path.isfile(full_path):
             self.send_error(404, "Not Found"); return
+        self._access_log(200, os.path.basename(full_path))
         with open(full_path, "rb") as f:
             content = f.read()
         self.send_response(200)
@@ -691,6 +693,21 @@ class SubHandler(BaseHTTPRequestHandler):
         if send_body:
             self.wfile.write(content)
 
+    def _access_log(self, status, filename):
+        # 只记时间/来源IP/文件名/状态，绝不记路径里的订阅UUID或Token
+        try:
+            import datetime
+            log_path = os.path.join(os.path.dirname(base_dir), "sub-access.log")
+            if os.path.exists(log_path) and os.path.getsize(log_path) > 1048576:
+                with open(log_path, encoding="utf-8", errors="ignore") as f:
+                    tail = f.readlines()[-2000:]
+                with open(log_path, "w", encoding="utf-8") as f:
+                    f.writelines(tail)
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write("%s %s %s %s\n" % (datetime.datetime.now().strftime("%F %T"),
+                        self.client_address[0], filename, status))
+        except Exception:
+            pass
     def do_GET(self): self._serve(True)
     def do_HEAD(self): self._serve(False)
     def log_message(self, fmt, *args): return
@@ -2138,15 +2155,32 @@ deploy_all_protocols() {
     install_or_update_singbox || warn "sing-box 安装失败，将跳过"
 
     export SKIP_UPDATE=1
-    [[ -x "$XRAY_BIN" ]] && { add_xray_reality_vision auto "$p_vision" || true; add_xray_reality_grpc auto "$p_grpc" || true; add_xray_reality_xhttp auto "$p_xhttp" || true; }
-    [[ -x "$SB_BIN" ]] && { add_sb_hy2 auto "$p_hy2" "$hop_range" "$p_tuic" || true; add_sb_tuic auto "$p_tuic" || true; add_sb_anytls auto "$p_anytls" || true; }
+    local failed_protos=""
+    if [[ -x "$XRAY_BIN" ]]; then
+        add_xray_reality_vision auto "$p_vision" || failed_protos="${failed_protos} Vision"
+        add_xray_reality_grpc auto "$p_grpc" || failed_protos="${failed_protos} gRPC"
+        add_xray_reality_xhttp auto "$p_xhttp" || failed_protos="${failed_protos} XHTTP"
+    else
+        failed_protos="${failed_protos} Vision gRPC XHTTP(Xray未安装)"
+    fi
+    if [[ -x "$SB_BIN" ]]; then
+        add_sb_hy2 auto "$p_hy2" "$hop_range" "$p_tuic" || failed_protos="${failed_protos} Hysteria2"
+        add_sb_tuic auto "$p_tuic" || failed_protos="${failed_protos} TUIC"
+        add_sb_anytls auto "$p_anytls" || failed_protos="${failed_protos} AnyTLS"
+    else
+        failed_protos="${failed_protos} Hysteria2 TUIC AnyTLS(sing-box未安装)"
+    fi
     unset SKIP_UPDATE
 
     enable_bbr
     install_self_copy
     setup_health_check_cron
     setup_sub_service
-    ok "一键部署完成！以后输入 aa 打开菜单"
+    if [[ -n "$failed_protos" ]]; then
+        warn "一键部署完成，但以下协议失败:${failed_protos}。详情看日志: tail -n 50 ${LOG_FILE}"
+    else
+        ok "一键部署完成！以后输入 aa 打开菜单"
+    fi
 }
 
 add_domain_routing() {
@@ -2472,6 +2506,14 @@ uninstall_proxy_manager() {
 }
 
 migrate_subscription_service() {
+    # 订阅服务程序已更新（访问日志）但运行中的还是旧进程时，重启一次加载新版
+    if [[ -f /etc/systemd/system/proxy-sub.service && -s "$SUB_SERVER_PY" ]] \
+        && grep -q "_access_log" "$SUB_SERVER_PY" \
+        && [[ ! -f "${WORK_DIR}/.sub-access-log-enabled" ]]; then
+        systemctl restart proxy-sub >/dev/null 2>&1 \
+            && touch "${WORK_DIR}/.sub-access-log-enabled" \
+            || warn "订阅服务重启失败，访问日志未生效，请检查 proxy-sub 服务"
+    fi
     # 旧版把订阅 Token 和管理员 UUID 写在 ExecStart 参数里，
     # systemctl status / ps 都能看到。改成只传 sub.meta 路径，
     # 其余参数（证书等）原样保留；已迁移则不重启服务。
@@ -2649,6 +2691,13 @@ main_menu() {
     # 进菜单时查一次管理脚本最新版，整个菜单过程复用，不反复请求仓库
     local script_latest=""
     script_latest="$(script_latest_version)"
+    # 菜单信息栏的联网查询只在进菜单时查一次，循环重绘复用，避免每次返回主菜单都等网络
+    local cached_ipv4 cached_ipv6 cached_location cached_xray_latest cached_sb_latest
+    cached_ipv4="$(get_public_ip)"
+    cached_ipv6="$(curl -6 -fsS --max-time 3 https://api64.ipify.org 2>/dev/null || echo 无)"
+    cached_xray_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/XTLS/Xray-core/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
+    cached_sb_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/SagerNet/sing-box/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
+    cached_location="$(curl -fsS --max-time 3 'http://ip-api.com/json/?lang=zh-CN&fields=country,regionName,city' 2>/dev/null | jq -r '[.country,.regionName,.city] | map(select(. != "")) | join(" ")' 2>/dev/null)"
 
     while true; do
         clear 2>/dev/null || true
@@ -2683,12 +2732,9 @@ main_menu() {
         xray_state="$(systemctl is-active proxy-xray 2>/dev/null || echo 未运行)"
         sb_state="$(systemctl is-active proxy-singbox 2>/dev/null || echo 未运行)"
         os_name="$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-未知}")"
-        ipv4="$(get_public_ip)"
-        ipv6="$(curl -6 -fsS --max-time 3 https://api64.ipify.org 2>/dev/null || echo 无)"
-        local xray_latest sb_latest location
-        xray_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/XTLS/Xray-core/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
-        sb_latest="$(curl -fsS --max-time 3 https://api.github.com/repos/SagerNet/sing-box/releases/latest 2>/dev/null | jq -r '.tag_name // empty' | sed 's/^v//')"
-        location="$(curl -fsS --max-time 3 'http://ip-api.com/json/?lang=zh-CN&fields=country,regionName,city' 2>/dev/null | jq -r '[.country,.regionName,.city] | map(select(. != "")) | join(" ")' 2>/dev/null)"
+        ipv4="$cached_ipv4"
+        ipv6="$cached_ipv6"
+        local xray_latest="$cached_xray_latest" sb_latest="$cached_sb_latest" location="$cached_location"
         local cpu_load mem_used disk_used uptime_str bbr_state
         cpu_load="$(awk '{print $1}' /proc/loadavg 2>/dev/null)"
         mem_used="$(free -m 2>/dev/null | awk '/^Mem:/ {printf "%d/%dMB", $3, $2}')"
