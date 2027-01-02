@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Proxy Manager v2.8.6 - sing-box & Xray 双内核管理脚本
+# Proxy Manager - sing-box & Xray 双内核管理脚本（版本见 SCRIPT_VERSION）
 # 新增: 订阅 HTTPS | 多用户支持 | 智能分流 | 端口检测 | 节点删除
 # 适用系统: Debian 11/12, Ubuntu 20.04/22.04/24.04 (amd64 / arm64)
 # ==============================================================================
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.24"
+SCRIPT_VERSION="2.8.25"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -789,6 +789,12 @@ install_or_update_xray() {
     if [[ -f /etc/systemd/system/proxy-xray.service && -s "$XRAY_CONF" ]]; then
         if XRAY_LOCATION_ASSET="$XRAY_ASSET_DIR" "$XRAY_BIN" run -test -config "$XRAY_CONF" >/dev/null 2>&1; then
             systemctl restart proxy-xray
+            sleep 2
+            if ! systemctl is-active --quiet proxy-xray; then
+                [[ -x "${XRAY_BIN}.bak" ]] && mv -f "${XRAY_BIN}.bak" "$XRAY_BIN" && systemctl restart proxy-xray 2>/dev/null || true
+                warn "Xray 新版启动失败，已回滚旧版"
+                return 1
+            fi
             ok "Xray 已更新至 ${clean_latest}"
         else
             [[ -x "${XRAY_BIN}.bak" ]] && mv -f "${XRAY_BIN}.bak" "$XRAY_BIN" && systemctl restart proxy-xray 2>/dev/null || true
@@ -826,6 +832,12 @@ install_or_update_singbox() {
     if [[ -f /etc/systemd/system/proxy-singbox.service && -s "$SB_CONF" ]]; then
         if "$SB_BIN" check -c "$SB_CONF" >/dev/null 2>&1; then
             systemctl restart proxy-singbox
+            sleep 2
+            if ! systemctl is-active --quiet proxy-singbox; then
+                [[ -x "${SB_BIN}.bak" ]] && mv -f "${SB_BIN}.bak" "$SB_BIN" && systemctl restart proxy-singbox 2>/dev/null || true
+                warn "sing-box 新版启动失败，已回滚旧版"
+                return 1
+            fi
             ok "sing-box 已更新至 ${clean_latest}"
         else
             [[ -x "${SB_BIN}.bak" ]] && mv -f "${SB_BIN}.bak" "$SB_BIN" && systemctl restart proxy-singbox 2>/dev/null || true
@@ -2566,10 +2578,25 @@ pause_back() {
     read -rp "按回车键返回主菜单..." _dummy || true
 }
 
+acquire_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "$WORK_DIR"
+    exec 9>"${WORK_DIR}/.lock"
+    if ! flock -n 9; then
+        warn "已有另一个 Proxy Manager 正在运行（菜单或自动更新），本次退出，避免配置互相覆盖"
+        return 1
+    fi
+}
+
 main_menu() {
     check_root
     check_os
     detect_arch
+    # --show-sub 只读、--health-check 只重启服务，不占锁；
+    # 菜单与 --auto-update 会改配置，必须互斥（--rebuild-sub 是自更新子进程，父进程已持锁）
+    if [[ "${1:-}" != "--show-sub" && "${1:-}" != "sub" && "${1:-}" != "--health-check" && "${1:-}" != "--rebuild-sub" ]]; then
+        acquire_lock || exit 1
+    fi
     install_self_copy
     install_deps
     migrate_subscription_service
