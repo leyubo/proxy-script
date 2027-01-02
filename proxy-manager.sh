@@ -7,7 +7,7 @@
 
 set -uo pipefail
 
-SCRIPT_VERSION="2.8.26"
+SCRIPT_VERSION="2.8.27"
 SCRIPT_PATH="/usr/local/bin/proxy-mgr"
 SCRIPT_URL="https://raw.githubusercontent.com/leyubo/proxy-script/main/proxy-manager.sh"
 
@@ -794,6 +794,14 @@ install_or_update_xray() {
     if ! curl -fsSL --max-time 120 --retry 3 -o "${tmp_dir}/xray.zip" "$dl_url"; then
         rm -rf "$tmp_dir"; warn "Xray 下载失败"; return 1
     fi
+    # 官方每个资产旁有 .dgst 校验文件，核对 SHA2-256 再解压，防下载损坏/被换包
+    local dgst expected actual
+    dgst="$(curl -fsSL --max-time 30 --retry 3 "${dl_url}.dgst" 2>/dev/null || true)"
+    expected="$(printf '%s' "$dgst" | sed -n 's/^SHA2-256=[[:space:]]*//p' | head -n1 | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+    actual="$(sha256sum "${tmp_dir}/xray.zip" 2>/dev/null | awk '{print $1}')"
+    if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$expected" != "$actual" ]]; then
+        rm -rf "$tmp_dir"; warn "Xray 下载包校验失败（与官方 SHA2-256 不符），已放弃更新，旧版未动"; return 1
+    fi
     unzip -qo "${tmp_dir}/xray.zip" -d "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
     local new_bin; new_bin="$(find "$tmp_dir" -type f -name "xray" | head -n1 || true)"
     [[ -z "$new_bin" ]] && { rm -rf "$tmp_dir"; return 1; }
@@ -840,9 +848,15 @@ install_or_update_singbox() {
     if ! curl -fsSL --max-time 120 --retry 3 -o "${tmp_dir}/sb.tar.gz" "$dl_url"; then
         rm -rf "$tmp_dir"; warn "sing-box 下载失败"; return 1
     fi
-    tar -xzf "${tmp_dir}/sb.tar.gz" -C "$tmp_dir" || { rm -rf "$tmp_dir"; return 1; }
+    tar -xzf "${tmp_dir}/sb.tar.gz" -C "$tmp_dir" || { rm -rf "$tmp_dir"; warn "sing-box 下载包损坏，已放弃更新，旧版未动"; return 1; }
     local new_bin; new_bin="$(find "$tmp_dir" -type f -name "sing-box" | head -n1 || true)"
     [[ -z "$new_bin" ]] && { rm -rf "$tmp_dir"; return 1; }
+    # sing-box 官方不发布校验文件，退而核对包内二进制版本与目标版本一致再安装
+    chmod +x "$new_bin" 2>/dev/null || true
+    local pkg_ver; pkg_ver="$("$new_bin" version 2>/dev/null | head -n1 | awk '{print $3}')"
+    if [[ "$pkg_ver" != "$clean_latest" ]]; then
+        rm -rf "$tmp_dir"; warn "sing-box 下载包版本不符（包内 ${pkg_ver:-未知}，目标 ${clean_latest}），已放弃更新，旧版未动"; return 1
+    fi
     [[ -x "$SB_BIN" ]] && cp -f "$SB_BIN" "${SB_BIN}.bak" 2>/dev/null || true
     install -m 755 "$new_bin" "$SB_BIN"
     rm -rf "$tmp_dir"
